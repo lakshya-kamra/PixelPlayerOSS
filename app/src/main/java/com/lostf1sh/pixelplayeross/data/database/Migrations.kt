@@ -199,3 +199,60 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
         )
     }
 }
+
+/**
+ * v6 -> v7: cache for the user's Spotify library.
+ *
+ * `spotify_tracks` holds one row per position in a collection (Liked Songs or a playlist), and
+ * `spotify_playlists` one row per playlist in the user's library.
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+                CREATE TABLE IF NOT EXISTS `spotify_tracks` (
+                    `collection_id` TEXT NOT NULL,
+                    `position` INTEGER NOT NULL,
+                    `spotify_id` TEXT NOT NULL,
+                    `uri` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `artist` TEXT NOT NULL,
+                    `album` TEXT NOT NULL,
+                    `album_id` TEXT,
+                    `image_url` TEXT,
+                    `duration` INTEGER NOT NULL,
+                    `track_number` INTEGER NOT NULL,
+                    `disc_number` INTEGER NOT NULL,
+                    `year` INTEGER NOT NULL,
+                    `added_at` INTEGER NOT NULL,
+                    `is_local` INTEGER NOT NULL,
+                    `is_playable` INTEGER NOT NULL,
+                    PRIMARY KEY(`collection_id`, `position`)
+                )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_spotify_tracks_spotify_id` " +
+                "ON `spotify_tracks` (`spotify_id`)"
+        )
+        db.execSQL(
+            """
+                CREATE TABLE IF NOT EXISTS `spotify_playlists` (
+                    `id` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `description` TEXT,
+                    `owner_id` TEXT,
+                    `owner_name` TEXT,
+                    `image_url` TEXT,
+                    `track_count` INTEGER NOT NULL,
+                    `snapshot_id` TEXT,
+                    `synced_snapshot_id` TEXT,
+                    `is_readable` INTEGER NOT NULL,
+                    `sort_index` INTEGER NOT NULL,
+                    `last_sync_time` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+            """.trimIndent()
+        )
+    }
+}

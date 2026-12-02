@@ -94,6 +94,25 @@
             android:theme="@style/Theme.PixelPlayer"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- Exported only so the sign-in confirmation page, served by the app to the browser,
+             can link back here. The intent carries no data that is read. -->
+        <activity
+            android:name=".presentation.spotify.auth.SpotifyLoginActivity"
+            android:exported="true"
+            android:label="Spotify Login"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.PixelPlayer"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="pixelplayeross"
+                    android:host="spotify-auth" />
+            </intent-filter>
+        </activity>
+
 
         <activity
             android:name=".ExternalPlayerActivity"

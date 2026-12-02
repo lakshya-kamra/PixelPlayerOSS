@@ -27,6 +27,8 @@ import androidx.compose.ui.res.stringResource
 import com.lostf1sh.pixelplayeross.R
 import com.lostf1sh.pixelplayeross.presentation.jellyfin.auth.JellyfinLoginActivity
 import com.lostf1sh.pixelplayeross.presentation.navidrome.auth.NavidromeLoginActivity
+import com.lostf1sh.pixelplayeross.presentation.spotify.auth.SpotifyGreen
+import com.lostf1sh.pixelplayeross.presentation.spotify.auth.SpotifyLoginActivity
 import com.lostf1sh.pixelplayeross.ui.theme.RoundedSans
 
 /**
@@ -42,6 +44,8 @@ fun StreamingProviderSheet(
     onNavigateToNavidromeDashboard: () -> Unit = {},
     isJellyfinLoggedIn: Boolean = false,
     onNavigateToJellyfinDashboard: () -> Unit = {},
+    isSpotifyLoggedIn: Boolean = false,
+    onNavigateToSpotifyDashboard: () -> Unit = {},
     sheetState: SheetState = rememberModalSheetState(
         skipPartiallyExpanded = true
     )
@@ -126,6 +130,26 @@ fun StreamingProviderSheet(
                                 onNavigateToJellyfinDashboard()
                             } else {
                                 context.startActivity(Intent(context, JellyfinLoginActivity::class.java))
+                            }
+                            onDismissRequest()
+                        }
+                    )
+
+                    ProviderRow(
+                        iconPainter = painterResource(R.drawable.ic_spotify),
+                        iconTint = SpotifyGreen,
+                        title = stringResource(R.string.spotify_title),
+                        subtitle = stringResource(
+                            if (isSpotifyLoggedIn) R.string.spotify_provider_connected
+                            else R.string.spotify_provider_connect
+                        ),
+                        shape = providerSegmentItemShape,
+                        isConnected = isSpotifyLoggedIn,
+                        onClick = {
+                            if (isSpotifyLoggedIn) {
+                                onNavigateToSpotifyDashboard()
+                            } else {
+                                context.startActivity(Intent(context, SpotifyLoginActivity::class.java))
                             }
                             onDismissRequest()
                         }

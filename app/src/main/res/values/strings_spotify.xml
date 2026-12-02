@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="spotify_title" translatable="false">Spotify</string>
+    <string name="spotify_login_subtitle">Bring your Spotify library into PixelPlayer</string>
+    <string name="spotify_login_setup_title">One-time setup</string>
+    <string name="spotify_login_setup_intro">Spotify gives each personal app its own key. Creating one is free, but the account that owns it needs Spotify Premium.</string>
+    <string name="spotify_login_step_create">1. Open the Spotify developer dashboard and create an app. Any name works.</string>
+    <string name="spotify_login_step_redirect">2. Under Redirect URIs, add exactly this address:</string>
+    <string name="spotify_login_step_client_id">3. Tick Web API, save, then copy the app\'s Client ID into the field below.</string>
+    <string name="spotify_login_open_dashboard">Open dashboard</string>
+    <string name="spotify_login_copy_redirect">Copy</string>
+    <string name="spotify_login_redirect_copied">Redirect address copied</string>
+    <string name="spotify_login_client_id">Client ID</string>
+    <string name="spotify_login_client_id_placeholder" translatable="false">0123456789abcdef0123456789abcdef</string>
+    <string name="spotify_login_client_id_hint">32 letters and digits from your app\'s page in the dashboard.</string>
+    <string name="spotify_login_client_id_invalid">A Client ID is 32 letters and digits. Check for missing or extra characters.</string>
+    <string name="spotify_login_connect">Connect to Spotify</string>
+    <string name="spotify_login_waiting_title">Finish signing in in your browser</string>
+    <string name="spotify_login_waiting_body">Approve access on Spotify\'s page. PixelPlayer picks it up from there.</string>
+    <string name="spotify_login_waiting_no_listener">PixelPlayer could not listen for Spotify\'s reply on this device, so the last step is manual.</string>
+    <string name="spotify_login_paste_help">If the browser ends on a page that will not load, copy its address from the address bar and paste it here.</string>
+    <string name="spotify_login_paste_label">Address from the browser</string>
+    <string name="spotify_login_paste_submit">Use this address</string>
+    <string name="spotify_login_paste_invalid">That is not the address from this sign-in. It starts with http://127.0.0.1:43897/ and comes from the browser tab PixelPlayer just opened.</string>
+    <string name="spotify_login_open_browser_again">Open browser again</string>
+    <string name="spotify_login_cancel">Cancel</string>
+    <string name="spotify_login_finishing">Finishing sign-in…</string>
+    <string name="spotify_login_no_browser">No browser is available to open Spotify\'s sign-in page.</string>
+    <string name="spotify_login_footer">Read-only access to your saved songs and playlists. Tokens stay on this device.</string>
+
+    <string name="spotify_dash_account_fallback">Spotify account</string>
+    <string name="spotify_dash_library_summary">%1$d liked songs · %2$d playlists</string>
+    <string name="spotify_dash_sync_now">Sync now</string>
+    <string name="spotify_dash_disconnect">Disconnect</string>
+    <string name="spotify_dash_liked_songs">Liked Songs</string>
+    <string name="spotify_dash_song_count">%1$d songs</string>
+    <string name="spotify_dash_playlist_subtitle">%1$s · %2$d songs</string>
+    <string name="spotify_dash_playlist_unreadable">%1$s · Spotify only shares the songs of playlists you own</string>
+    <string name="spotify_dash_playlists_empty">No playlists yet. Sync to load your library.</string>
+    <string name="spotify_dash_tracks_empty">No songs here yet</string>
+    <string name="spotify_dash_tracks_unreadable">Spotify does not share the songs of playlists you only follow. Open it in Spotify to listen.</string>
+    <string name="spotify_dash_playback_note">Playing inside PixelPlayer is not built yet. Tapping a song opens it in the Spotify app.</string>
+    <string name="spotify_dash_open_in_spotify">Open in Spotify</string>
+    <string name="spotify_dash_open_failed">Could not open Spotify</string>
+    <string name="spotify_dash_sync_liked">Syncing liked songs…</string>
+    <string name="spotify_dash_sync_playlists">Syncing playlists…</string>
+    <string name="spotify_dash_sync_playlist_tracks">Syncing playlist %1$d of %2$d…</string>
+    <string name="spotify_dash_sync_done">Synced %1$d liked songs and %2$d playlists</string>
+    <string name="spotify_dash_sync_done_partial">Synced %1$d liked songs and %2$d playlists. %3$d playlists failed and will be retried.</string>
+    <string name="spotify_dash_sync_failed">Sync failed: %1$s</string>
+    <string name="spotify_dash_dismiss">Dismiss</string>
+    <string name="spotify_dash_unknown_owner">Unknown owner</string>
+    <string name="spotify_provider_connected">Connected</string>
+    <string name="spotify_provider_connect">Connect your Spotify library</string>
+</resources>

@@ -810,6 +810,7 @@ fun HomeScreen(
     if (showStreamingProviderSheet) {
         val isNavidromeLoggedIn by streamingLoginViewModel.isNavidromeLoggedIn.collectAsStateWithLifecycle()
         val isJellyfinLoggedIn by streamingLoginViewModel.isJellyfinLoggedIn.collectAsStateWithLifecycle()
+        val isSpotifyLoggedIn by streamingLoginViewModel.isSpotifyLoggedIn.collectAsStateWithLifecycle()
         StreamingProviderSheet(
             onDismissRequest = { showStreamingProviderSheet = false },
             isNavidromeLoggedIn = isNavidromeLoggedIn,
@@ -819,6 +820,10 @@ fun HomeScreen(
             isJellyfinLoggedIn = isJellyfinLoggedIn,
             onNavigateToJellyfinDashboard = {
                 navController.navigateSafely(Screen.JellyfinDashboard.route)
+            },
+            isSpotifyLoggedIn = isSpotifyLoggedIn,
+            onNavigateToSpotifyDashboard = {
+                navController.navigateSafely(Screen.SpotifyDashboard.route)
             }
         )
     }

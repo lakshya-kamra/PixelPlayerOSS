@@ -8,6 +8,7 @@ import com.lostf1sh.pixelplayeross.data.listenbrainz.ListenBrainzProfileStats
 import com.lostf1sh.pixelplayeross.data.listenbrainz.ListenBrainzRepository
 import com.lostf1sh.pixelplayeross.data.navidrome.NavidromeRepository
 import com.lostf1sh.pixelplayeross.data.preferences.ListenBrainzPreferencesRepository
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +35,7 @@ private const val PROFILE_STATS_POLL_MS = 20_000L
 enum class ExternalServiceAccount {
     NAVIDROME,
     JELLYFIN,
+    SPOTIFY,
     LISTENBRAINZ
 }
 
@@ -83,6 +85,7 @@ data class AccountsUiState(
 class AccountsViewModel @Inject constructor(
     private val navidromeRepository: NavidromeRepository,
     private val jellyfinRepository: JellyfinRepository,
+    private val spotifyRepository: SpotifyRepository,
     private val listenBrainzRepository: ListenBrainzRepository,
     private val listenBrainzPreferences: ListenBrainzPreferencesRepository
 ) : ViewModel() {
@@ -99,6 +102,13 @@ class AccountsViewModel @Inject constructor(
     private val jellyfinStateFlow = combine(
         jellyfinRepository.isLoggedInFlow,
         jellyfinRepository.getPlaylists().map { it.size }
+    ) { connected, playlistCount ->
+        connected to playlistCount
+    }
+
+    private val spotifyStateFlow = combine(
+        spotifyRepository.isLoggedInFlow,
+        spotifyRepository.getPlaylists().map { it.size }
     ) { connected, playlistCount ->
         connected to playlistCount
     }
@@ -169,7 +179,8 @@ class AccountsViewModel @Inject constructor(
         combine(
             listOf(
                 navidromeStateFlow,
-                jellyfinStateFlow
+                jellyfinStateFlow,
+                spotifyStateFlow
             )
         ) { it.toList() },
         listenBrainzStateFlow,
@@ -177,6 +188,7 @@ class AccountsViewModel @Inject constructor(
     ) { states, listenBrainz, activeLogouts ->
         val (navidromeConnected, navidromePlaylistCount) = states[0]
         val (jellyfinConnected, jellyfinPlaylistCount) = states[1]
+        val (spotifyConnected, spotifyPlaylistCount) = states[2]
 
         val connectedAccounts = buildList {
             if (navidromeConnected) {
@@ -213,6 +225,23 @@ class AccountsViewModel @Inject constructor(
                     )
                 )
             }
+            if (spotifyConnected) {
+                add(
+                    ExternalAccountUiModel(
+                        service = ExternalServiceAccount.SPOTIFY,
+                        title = "Spotify",
+                        accountLabel = spotifyRepository.displayName
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Spotify account connected",
+                        syncedContentLabel = formatCount(
+                            count = spotifyPlaylistCount,
+                            singular = "synced playlist",
+                            plural = "synced playlists"
+                        ),
+                        isLoggingOut = ExternalServiceAccount.SPOTIFY in activeLogouts
+                    )
+                )
+            }
             if (listenBrainz != null) {
                 add(
                     ExternalAccountUiModel(
@@ -239,6 +268,7 @@ class AccountsViewModel @Inject constructor(
         val disconnectedServices = buildList {
             if (!navidromeConnected) add(ExternalServiceAccount.NAVIDROME)
             if (!jellyfinConnected) add(ExternalServiceAccount.JELLYFIN)
+            if (!spotifyConnected) add(ExternalServiceAccount.SPOTIFY)
             if (listenBrainz == null) add(ExternalServiceAccount.LISTENBRAINZ)
         }
 
@@ -259,6 +289,7 @@ class AccountsViewModel @Inject constructor(
                     when (service) {
                         ExternalServiceAccount.NAVIDROME -> navidromeRepository.logout()
                         ExternalServiceAccount.JELLYFIN -> jellyfinRepository.logout()
+                        ExternalServiceAccount.SPOTIFY -> spotifyRepository.logout()
                         ExternalServiceAccount.LISTENBRAINZ -> listenBrainzRepository.disconnect()
                     }
                 }

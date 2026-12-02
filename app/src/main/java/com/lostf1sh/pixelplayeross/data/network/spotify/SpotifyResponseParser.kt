@@ -1,0 +1,157 @@
+package com.lostf1sh.pixelplayeross.data.network.spotify
+
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPage
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPlaylist
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyProfile
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTokens
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTrack
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+
+/**
+ * Parser for Spotify Web API responses.
+ *
+ * Reads the field names in use since the February 2026 API changes (`item` and `items`) and
+ * falls back to the names they replaced (`track` and `tracks`), which Spotify still sends as
+ * deprecated aliases.
+ */
+object SpotifyResponseParser {
+
+    private const val PREFERRED_IMAGE_WIDTH = 300
+
+    fun parseTokens(json: JSONObject): SpotifyTokens? {
+        val accessToken = json.stringOrNull("access_token") ?: return null
+        return SpotifyTokens(
+            accessToken = accessToken,
+            refreshToken = json.stringOrNull("refresh_token"),
+            expiresInSeconds = json.optLong("expires_in", 3600L).coerceAtLeast(0L)
+        )
+    }
+
+    fun parseProfile(json: JSONObject): SpotifyProfile? {
+        val id = json.stringOrNull("id") ?: return null
+        return SpotifyProfile(id = id, displayName = json.stringOrNull("display_name"))
+    }
+
+    /** `GET /me/tracks`: each entry wraps the track with the time it was saved. */
+    fun parseSavedTracksPage(json: JSONObject): SpotifyPage<SpotifyTrack> =
+        parsePage(json) { entry ->
+            entry.optJSONObject("track")?.let { parseTrack(it, entry.stringOrNull("added_at")) }
+        }
+
+    /** `GET /playlists/{id}/items`: the track sits under `item` (formerly `track`). */
+    fun parsePlaylistItemsPage(json: JSONObject): SpotifyPage<SpotifyTrack> =
+        parsePage(json) { entry ->
+            val track = entry.optJSONObject("item") ?: entry.optJSONObject("track")
+            track?.let { parseTrack(it, entry.stringOrNull("added_at")) }
+        }
+
+    /** `GET /me/playlists`. */
+    fun parsePlaylistsPage(json: JSONObject): SpotifyPage<SpotifyPlaylist> =
+        parsePage(json, ::parsePlaylist)
+
+    /** Null for anything that is not a music track: podcast episodes and removed entries. */
+    fun parseTrack(json: JSONObject, addedAt: String? = null): SpotifyTrack? {
+        val type = json.stringOrNull("type")
+        if (type != null && type != "track") return null
+
+        val uri = json.stringOrNull("uri")
+        val id = json.stringOrNull("id") ?: uri ?: return null
+        val title = json.stringOrNull("name") ?: return null
+
+        val album = json.optJSONObject("album")
+        val artistNames = json.optJSONArray("artists").objects()
+            .mapNotNull { it.stringOrNull("name") }
+
+        return SpotifyTrack(
+            id = id,
+            uri = uri ?: "spotify:track:$id",
+            title = title,
+            artist = artistNames.joinToString(", ").ifBlank { "Unknown Artist" },
+            album = album?.stringOrNull("name") ?: "Unknown Album",
+            albumId = album?.stringOrNull("id"),
+            imageUrl = pickImageUrl(album?.optJSONArray("images")),
+            durationMs = json.optLong("duration_ms", 0L).coerceAtLeast(0L),
+            trackNumber = json.optInt("track_number", 0),
+            discNumber = json.optInt("disc_number", 0),
+            year = album?.stringOrNull("release_date")?.take(4)?.toIntOrNull() ?: 0,
+            addedAt = parseTimestamp(addedAt),
+            isLocal = json.optBoolean("is_local", false),
+            // Only present when the request named a market; absent means "not known to be blocked".
+            isPlayable = json.optBoolean("is_playable", true)
+        )
+    }
+
+    fun parsePlaylist(json: JSONObject): SpotifyPlaylist? {
+        val id = json.stringOrNull("id") ?: return null
+        val owner = json.optJSONObject("owner")
+        val contents = json.optJSONObject("items") ?: json.optJSONObject("tracks")
+        return SpotifyPlaylist(
+            id = id,
+            name = json.stringOrNull("name") ?: "Untitled playlist",
+            description = json.stringOrNull("description"),
+            ownerId = owner?.stringOrNull("id"),
+            ownerName = owner?.stringOrNull("display_name"),
+            imageUrl = pickImageUrl(json.optJSONArray("images")),
+            trackCount = contents?.optInt("total", 0) ?: 0,
+            snapshotId = json.stringOrNull("snapshot_id"),
+            isCollaborative = json.optBoolean("collaborative", false)
+        )
+    }
+
+    /** Error text from a Web API (`error.message`) or Accounts (`error_description`) failure. */
+    fun parseErrorMessage(body: String): String? = runCatching {
+        val json = JSONObject(body)
+        json.optJSONObject("error")?.stringOrNull("message")
+            ?: json.stringOrNull("error_description")
+            ?: json.stringOrNull("error")
+    }.getOrNull()
+
+    /** Accounts-service error code such as `invalid_grant`, or null for any other body. */
+    fun parseTokenErrorCode(body: String): String? = runCatching {
+        JSONObject(body).stringOrNull("error")
+    }.getOrNull()
+
+    private fun <T> parsePage(json: JSONObject, parseEntry: (JSONObject) -> T?): SpotifyPage<T> {
+        val entries = json.optJSONArray("items")
+        return SpotifyPage(
+            items = entries.objects().mapNotNull(parseEntry),
+            rawItemCount = entries?.length() ?: 0,
+            total = json.optInt("total", 0),
+            nextUrl = json.stringOrNull("next")
+        )
+    }
+
+    /**
+     * The smallest image at least [PREFERRED_IMAGE_WIDTH] wide, since full-size covers are
+     * wasteful in long lists. Playlist mosaics carry no sizes, so the first one is used.
+     */
+    private fun pickImageUrl(images: JSONArray?): String? {
+        val candidates = images.objects().mapNotNull { image ->
+            image.stringOrNull("url")?.let { url -> url to image.optInt("width", 0) }
+        }
+        if (candidates.isEmpty()) return null
+        return candidates
+            .filter { (_, width) -> width >= PREFERRED_IMAGE_WIDTH }
+            .minByOrNull { (_, width) -> width }
+            ?.first
+            ?: candidates.first().first
+    }
+
+    private fun parseTimestamp(iso: String?): Long {
+        if (iso.isNullOrBlank()) return 0L
+        return runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
+    }
+
+    /** org.json reports an explicit JSON null as the string "null". */
+    private fun JSONObject.stringOrNull(name: String): String? {
+        if (isNull(name)) return null
+        return optString(name, "").takeIf { it.isNotBlank() }
+    }
+
+    private fun JSONArray?.objects(): List<JSONObject> {
+        if (this == null) return emptyList()
+        return (0 until length()).mapNotNull { optJSONObject(it) }
+    }
+}

@@ -99,6 +99,8 @@ import com.lostf1sh.pixelplayeross.presentation.components.CollapsibleCommonTopB
 import com.lostf1sh.pixelplayeross.presentation.components.MiniPlayerHeight
 import com.lostf1sh.pixelplayeross.presentation.jellyfin.auth.JellyfinLoginActivity
 import com.lostf1sh.pixelplayeross.presentation.navidrome.auth.NavidromeLoginActivity
+import com.lostf1sh.pixelplayeross.presentation.spotify.auth.SpotifyGreen
+import com.lostf1sh.pixelplayeross.presentation.spotify.auth.SpotifyLoginActivity
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.AccountsViewModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.ExternalAccountUiModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.ExternalServiceAccount
@@ -116,6 +118,7 @@ fun AccountsScreen(
     onBackClick: () -> Unit,
     onOpenNavidromeDashboard: () -> Unit = {},
     onOpenJellyfinDashboard: () -> Unit = {},
+    onOpenSpotifyDashboard: () -> Unit = {},
     viewModel: AccountsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -203,6 +206,7 @@ fun AccountsScreen(
                 service = service,
                 onOpenNavidromeDashboard = onOpenNavidromeDashboard,
                 onOpenJellyfinDashboard = onOpenJellyfinDashboard,
+                onOpenSpotifyDashboard = onOpenSpotifyDashboard,
                 preferDashboard = false
             )
         }
@@ -245,6 +249,7 @@ fun AccountsScreen(
                                 service = account.service,
                                 onOpenNavidromeDashboard = onOpenNavidromeDashboard,
                                 onOpenJellyfinDashboard = onOpenJellyfinDashboard,
+                                onOpenSpotifyDashboard = onOpenSpotifyDashboard,
                                 preferDashboard = true
                             )
                         },
@@ -253,6 +258,8 @@ fun AccountsScreen(
                             painterResource(R.drawable.ic_jellyfin)
                         } else if (account.service == ExternalServiceAccount.NAVIDROME) {
                             painterResource(R.drawable.ic_navidrome_md3)
+                        } else if (account.service == ExternalServiceAccount.SPOTIFY) {
+                            painterResource(R.drawable.ic_spotify)
                         } else null,
                         extraContent = if (account.service == ExternalServiceAccount.LISTENBRAINZ) {
                             {
@@ -587,6 +594,14 @@ private fun servicePalette(service: ExternalServiceAccount): ServicePalette {
             primaryActionContainer = Color(0xFFE3F2FD),
             primaryActionTint = Color(0xFF1565C0)
         )
+        ExternalServiceAccount.SPOTIFY -> ServicePalette(
+            iconContainer = SpotifyGreen,
+            iconTint = Color.Black,
+            statusContainer = Color(0xFFDDF6E4),
+            statusTint = Color(0xFF12703A),
+            primaryActionContainer = Color(0xFFDDF6E4),
+            primaryActionTint = Color(0xFF12703A)
+        )
         ExternalServiceAccount.LISTENBRAINZ -> ServicePalette(
             iconContainer = Color(0xFFEB743B),
             iconTint = Color.White,
@@ -602,6 +617,7 @@ private fun accountIcon(service: ExternalServiceAccount): ImageVector {
     return when (service) {
         ExternalServiceAccount.NAVIDROME -> Icons.Rounded.CloudQueue
         ExternalServiceAccount.JELLYFIN -> Icons.Rounded.CloudQueue
+        ExternalServiceAccount.SPOTIFY -> Icons.Rounded.CloudQueue
         ExternalServiceAccount.LISTENBRAINZ -> Icons.Rounded.GraphicEq
     }
 }
@@ -637,6 +653,13 @@ private fun ServiceIcon(service: ExternalServiceAccount, tint: Color, modifier: 
             tint = tint,
             modifier = modifier
         )
+    } else if (service == ExternalServiceAccount.SPOTIFY) {
+        Icon(
+            painter = painterResource(R.drawable.ic_spotify),
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier
+        )
     } else {
         Icon(
             imageVector = accountIcon(service),
@@ -652,6 +675,7 @@ private fun serviceDisplayName(service: ExternalServiceAccount): String {
     return when (service) {
         ExternalServiceAccount.NAVIDROME -> stringResource(R.string.cd_subsonic_logo)
         ExternalServiceAccount.JELLYFIN -> stringResource(R.string.auth_jellyfin_title)
+        ExternalServiceAccount.SPOTIFY -> stringResource(R.string.spotify_title)
         ExternalServiceAccount.LISTENBRAINZ -> stringResource(R.string.accounts_listenbrainz_title)
     }
 }
@@ -661,6 +685,7 @@ private fun openService(
     service: ExternalServiceAccount,
     onOpenNavidromeDashboard: () -> Unit,
     onOpenJellyfinDashboard: () -> Unit,
+    onOpenSpotifyDashboard: () -> Unit,
     preferDashboard: Boolean
 ) {
     when (service) {
@@ -681,6 +706,16 @@ private fun openService(
                 safeStartActivity(
                     context = context,
                     intent = Intent(context, JellyfinLoginActivity::class.java)
+                )
+            }
+        }
+        ExternalServiceAccount.SPOTIFY -> {
+            if (preferDashboard) {
+                onOpenSpotifyDashboard()
+            } else {
+                safeStartActivity(
+                    context = context,
+                    intent = Intent(context, SpotifyLoginActivity::class.java)
                 )
             }
         }
@@ -748,6 +783,11 @@ private fun ConnectServiceButton(
             )
             ExternalServiceAccount.NAVIDROME -> Icon(
                 painter = painterResource(R.drawable.ic_navidrome_md3),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            ExternalServiceAccount.SPOTIFY -> Icon(
+                painter = painterResource(R.drawable.ic_spotify),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp)
             )
