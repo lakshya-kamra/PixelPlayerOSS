@@ -1,3 +1,15 @@
+> [!IMPORTANT]
+> **This is an unofficial personal fork of [PixelPlayerOSS](https://github.com/PixelPlayerHQ/PixelPlayerOSS).**
+> It is not affiliated with or supported by the PixelPlayerOSS maintainers, and it is not affiliated with Spotify.
+> Please report problems with this fork here, not upstream.
+>
+> **What this fork adds:** Spotify sign-in and a read-only view of your Liked Songs and playlists
+> (branch `spotify-phase1`). Playback inside the app is not built yet; tapping a song opens it in Spotify.
+> You need your own Spotify developer app (Client ID) and Spotify Premium on the account that owns it.
+>
+> Everything else below is the upstream README. The fork stays under the same GPLv3 license.
+> No builds are published here, and the in-app update check still points at upstream releases,
+> which do not contain these changes.
 
 <p align="center">
   <img src="assets/PixelPlayerOSS.svg" alt="App Icon" height="250"/>
