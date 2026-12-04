@@ -58,6 +58,10 @@ import com.lostf1sh.pixelplayeross.data.service.player.DualPlayerEngine
 import com.lostf1sh.pixelplayeross.data.service.player.FadingPlayer
 import com.lostf1sh.pixelplayeross.data.service.player.MappingPlayer
 import com.lostf1sh.pixelplayeross.data.service.player.PreviousButtonPlayer
+import com.lostf1sh.pixelplayeross.data.service.player.SpotifyRemotePlayer
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlayRequest
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackApi
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackController
 import com.lostf1sh.pixelplayeross.data.service.player.TransitionController
 import com.lostf1sh.pixelplayeross.data.service.player.selectCanonicalCloudPlaybackUri
 import com.lostf1sh.pixelplayeross.ui.glancewidget.ControlWidget4x2
@@ -201,6 +205,10 @@ class MusicService : MediaSessionService() {
     lateinit var replayGainManager: com.lostf1sh.pixelplayeross.data.media.ReplayGainManager
     @Inject
     lateinit var navidromeRepository: NavidromeRepository
+    @Inject
+    lateinit var spotifyPlaybackController: SpotifyPlaybackController
+    @Inject
+    lateinit var spotifyPlaybackApi: SpotifyPlaybackApi
     @Inject
     lateinit var listeningStatsTracker: ListeningStatsTracker
     @Inject
@@ -355,6 +363,8 @@ class MusicService : MediaSessionService() {
         val oldPlayer = session.player
         val unwrappedOld = oldPlayer.unwrapSessionPlayer()
         if (unwrappedOld !== player) {
+            // Whatever takes the session from Spotify, Spotify stops being steered.
+            (unwrappedOld as? SpotifyRemotePlayer)?.let(::releaseSpotifySource)
             oldPlayer.removeListener(playerListener)
             unwrappedOld.removeListener(playerListener)
             val wrappedPlayer = wrapSessionPlayer(player)
@@ -367,6 +377,68 @@ class MusicService : MediaSessionService() {
         requestWidgetFullUpdate(force = true)
         refreshMediaSessionUi(session)
     }
+
+    private var spotifyPlayer: SpotifyRemotePlayer? = null
+    private var spotifyWatchedEnginePlayer: Player? = null
+
+    /**
+     * The app starts local music on the engine directly, not through the session, so the
+     * engine beginning to play is the signal that the user has moved on from Spotify.
+     */
+    private val engineReclaimListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) {
+                returnSessionToEngine("Local playback reclaimed the MediaSession from Spotify.")
+            }
+        }
+    }
+
+    /** Makes Spotify the session's player and starts the requested tracks on it. */
+    private fun startSpotifyPlayback(request: SpotifyPlayRequest) {
+        val session = mediaSession ?: return
+        val player = spotifyPlayer ?: SpotifyRemotePlayer(
+            looper = mainLooper,
+            scope = serviceScope,
+            commands = spotifyPlaybackApi,
+            phoneNames = spotifyPhoneNames(),
+            onEvent = spotifyPlaybackController::report,
+            onLocalPlaybackRequested = { items, startIndex, startPositionMs ->
+                returnSessionToEngine("Local items were set while Spotify had the MediaSession.")
+                engine.masterPlayer.setMediaItems(items, startIndex, startPositionMs)
+            }
+        ).also { spotifyPlayer = it }
+
+        if (session.player.unwrapSessionPlayer() !== player) {
+            val enginePlayer = engine.masterPlayer
+            enginePlayer.pause()
+            spotifyWatchedEnginePlayer?.removeListener(engineReclaimListener)
+            enginePlayer.addListener(engineReclaimListener)
+            spotifyWatchedEnginePlayer = enginePlayer
+            publishMediaSessionPlayer(player, "Spotify playback took over the MediaSession.")
+        }
+        player.startQueue(request.items, request.startIndex)
+    }
+
+    private fun returnSessionToEngine(logMessage: String) {
+        val session = mediaSession ?: return
+        if (session.player.unwrapSessionPlayer() !is SpotifyRemotePlayer) return
+        publishMediaSessionPlayer(engine.masterPlayer, logMessage)
+    }
+
+    private fun releaseSpotifySource(player: SpotifyRemotePlayer) {
+        spotifyWatchedEnginePlayer?.removeListener(engineReclaimListener)
+        spotifyWatchedEnginePlayer = null
+        player.deactivate()
+    }
+
+    /** Names this phone may carry in Spotify's device list: the user's own, else the model. */
+    private fun spotifyPhoneNames(): Set<String> = setOfNotNull(
+        runCatching {
+            android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        }.getOrNull(),
+        Build.MODEL,
+        "${Build.MANUFACTURER} ${Build.MODEL}"
+    )
 
     private fun syncLocalListeningStatsFromPlayer(
         player: Player = engine.masterPlayer,
@@ -755,6 +827,9 @@ class MusicService : MediaSessionService() {
             }
         }
         serviceScope.launch {
+            spotifyPlaybackController.requests.collect { request -> startSpotifyPlayback(request) }
+        }
+        serviceScope.launch {
             restorePlaybackQueueSnapshotIfNeeded()
             mediaSession?.let { refreshMediaSessionUi(it) }
             requestWidgetFullUpdate(force = true)
@@ -992,6 +1067,8 @@ class MusicService : MediaSessionService() {
         replayGainProcessor.cancel()
 
         sleepTimerController.release()
+        spotifyWatchedEnginePlayer?.removeListener(engineReclaimListener)
+        spotifyPlayer?.release()
         engine.removePlayerSwapListener(playerSwapListener)
         engine.removeTransitionDisplayPlayerListener(transitionDisplayPlayerListener)
         engine.removeTransitionFinishedListener(transitionFinishedListener)

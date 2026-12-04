@@ -38,6 +38,11 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <queries>
+        <!-- Lets the Spotify screen launch the Spotify app so it registers as a playback device. -->
+        <package android:name="com.spotify.music" />
+    </queries>
+
     <application
         android:name=".PixelPlayerApplication"
         android:allowBackup="true"

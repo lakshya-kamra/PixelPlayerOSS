@@ -1,6 +1,8 @@
 package com.lostf1sh.pixelplayeross.data.network.spotify
 
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyDevice
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPage
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPlaybackSnapshot
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPlaylist
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyProfile
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTokens
@@ -18,13 +20,14 @@ import java.time.Instant
  */
 object SpotifyResponseParser {
 
-    private const val PREFERRED_IMAGE_WIDTH = 300
+    private const val PREFERRED_IMAGE_WIDTH = 640
 
     fun parseTokens(json: JSONObject): SpotifyTokens? {
         val accessToken = json.stringOrNull("access_token") ?: return null
         return SpotifyTokens(
             accessToken = accessToken,
             refreshToken = json.stringOrNull("refresh_token"),
+            scope = json.stringOrNull("scope"),
             expiresInSeconds = json.optLong("expires_in", 3600L).coerceAtLeast(0L)
         )
     }
@@ -108,6 +111,37 @@ object SpotifyResponseParser {
             ?: json.stringOrNull("error")
     }.getOrNull()
 
+    /** Machine-readable cause of a player error, e.g. `NO_ACTIVE_DEVICE` or `PREMIUM_REQUIRED`. */
+    fun parseErrorReason(body: String): String? = runCatching {
+        JSONObject(body).optJSONObject("error")?.stringOrNull("reason")
+    }.getOrNull()
+
+    /** `GET /me/player/devices`. Devices without an id cannot be addressed and are dropped. */
+    fun parseDevices(json: JSONObject): List<SpotifyDevice> =
+        json.optJSONArray("devices").objects().mapNotNull { device ->
+            val id = device.stringOrNull("id") ?: return@mapNotNull null
+            SpotifyDevice(
+                id = id,
+                name = device.stringOrNull("name") ?: "Spotify device",
+                type = device.stringOrNull("type") ?: "",
+                isActive = device.optBoolean("is_active", false),
+                isRestricted = device.optBoolean("is_restricted", false)
+            )
+        }
+
+    /** `GET /me/player`. Null when nothing is or was recently playing (an empty 204 reply). */
+    fun parsePlaybackSnapshot(json: JSONObject): SpotifyPlaybackSnapshot? {
+        if (json.length() == 0) return null
+        val item = json.optJSONObject("item")
+        return SpotifyPlaybackSnapshot(
+            isPlaying = json.optBoolean("is_playing", false),
+            progressMs = json.optLong("progress_ms", 0L).coerceAtLeast(0L),
+            trackUri = item?.stringOrNull("uri"),
+            durationMs = item?.optLong("duration_ms", 0L)?.coerceAtLeast(0L) ?: 0L,
+            deviceId = json.optJSONObject("device")?.stringOrNull("id")
+        )
+    }
+
     /** Accounts-service error code such as `invalid_grant`, or null for any other body. */
     fun parseTokenErrorCode(body: String): String? = runCatching {
         JSONObject(body).stringOrNull("error")
@@ -124,8 +158,8 @@ object SpotifyResponseParser {
     }
 
     /**
-     * The smallest image at least [PREFERRED_IMAGE_WIDTH] wide, since full-size covers are
-     * wasteful in long lists. Playlist mosaics carry no sizes, so the first one is used.
+     * The smallest image at least [PREFERRED_IMAGE_WIDTH] wide: the same cover fills the player
+     * screen, and lists downsample it. Playlist mosaics carry no sizes, so the first one is used.
      */
     private fun pickImageUrl(images: JSONArray?): String? {
         val candidates = images.objects().mapNotNull { image ->

@@ -11,6 +11,13 @@ object SpotifyLinks {
 
     fun playlistUri(playlistId: String): String = "spotify:playlist:$playlistId"
 
+    /** Brings up the Spotify app, which also registers this phone as a device to play on. */
+    fun openApp(context: Context): Boolean {
+        val launch = context.packageManager.getLaunchIntentForPackage(SPOTIFY_PACKAGE)
+            ?: return open(context, LIKED_SONGS_URI)
+        return runCatching { context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
     /** Returns false when neither the app nor a browser could take the link. */
     fun open(context: Context, spotifyUri: String): Boolean {
         val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(spotifyUri))

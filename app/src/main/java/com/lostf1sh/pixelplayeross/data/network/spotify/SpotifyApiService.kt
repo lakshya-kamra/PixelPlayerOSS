@@ -8,7 +8,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
@@ -95,6 +97,18 @@ class SpotifyApiService @Inject constructor(
      * token is never sent elsewhere.
      */
     suspend fun getJson(url: String, accessToken: String): SpotifyApiResult =
+        request(method = "GET", url = url, accessToken = accessToken)
+
+    /**
+     * Sends a Web API request. PUT and POST always carry a body, empty if [jsonBody] is null,
+     * because the player endpoints reject requests without a Content-Length.
+     */
+    suspend fun request(
+        method: String,
+        url: String,
+        accessToken: String,
+        jsonBody: JSONObject? = null
+    ): SpotifyApiResult =
         withContext(Dispatchers.IO) {
             val httpUrl = url.toHttpUrlOrNull()
             if (httpUrl == null || !httpUrl.isHttps || httpUrl.host != API_HOST) {
@@ -105,14 +119,32 @@ class SpotifyApiService @Inject constructor(
                     .url(httpUrl)
                     .header("Authorization", "Bearer $accessToken")
                     .header("Accept", "application/json")
-                    .get()
+                    .method(
+                        method,
+                        if (method == "GET") {
+                            null
+                        } else {
+                            (jsonBody?.toString() ?: "").toRequestBody("application/json".toMediaType())
+                        }
+                    )
                     .build()
                 okHttpClient.newCall(request).execute().use { response ->
                     val body = response.body.string()
                     when {
-                        response.isSuccessful -> SpotifyApiResult.Success(JSONObject(body))
+                        // Player commands answer 204, or 200 with a body that is not always JSON.
+                        response.isSuccessful -> SpotifyApiResult.Success(
+                            body.takeIf { it.isNotBlank() }
+                                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                ?: JSONObject()
+                        )
                         response.code == 401 -> SpotifyApiResult.Unauthorized
-                        response.code == 403 -> SpotifyApiResult.Forbidden
+                        response.code == 403 -> SpotifyApiResult.Forbidden(
+                            reason = SpotifyResponseParser.parseErrorReason(body),
+                            message = SpotifyResponseParser.parseErrorMessage(body)
+                        )
+                        response.code == 404 -> SpotifyApiResult.NotFound(
+                            reason = SpotifyResponseParser.parseErrorReason(body)
+                        )
                         response.code == 429 -> SpotifyApiResult.RateLimited(
                             retryAfterSeconds = response.header("Retry-After")?.trim()?.toLongOrNull()
                         )
@@ -137,8 +169,14 @@ sealed interface SpotifyApiResult {
     /** The access token was rejected; refresh it and retry. */
     data object Unauthorized : SpotifyApiResult
 
-    /** The account may not read this resource, e.g. a playlist it only follows. */
-    data object Forbidden : SpotifyApiResult
+    /**
+     * The account may not do this: read a playlist it only follows, control playback without
+     * Premium ([reason] `PREMIUM_REQUIRED`), or use a scope the sign-in did not grant.
+     */
+    data class Forbidden(val reason: String? = null, val message: String? = null) : SpotifyApiResult
+
+    /** For player commands, [reason] `NO_ACTIVE_DEVICE` means nothing is there to play on. */
+    data class NotFound(val reason: String?) : SpotifyApiResult
 
     data class RateLimited(val retryAfterSeconds: Long?) : SpotifyApiResult
 

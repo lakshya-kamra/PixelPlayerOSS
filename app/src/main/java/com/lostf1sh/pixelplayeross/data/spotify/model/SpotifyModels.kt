@@ -50,5 +50,27 @@ data class SpotifyTokens(
     val accessToken: String,
     /** Spotify may omit this on a refresh; the previous refresh token then stays valid. */
     val refreshToken: String?,
-    val expiresInSeconds: Long
+    val expiresInSeconds: Long,
+    /** Space-separated scopes the token carries, when Spotify reports them. */
+    val scope: String? = null
+)
+
+/** Something Spotify can play on: this phone's Spotify app, a speaker, a computer. */
+data class SpotifyDevice(
+    val id: String,
+    val name: String,
+    /** Spotify's label, e.g. `Smartphone`, `Computer`, `Speaker`. */
+    val type: String,
+    val isActive: Boolean,
+    /** Restricted devices refuse Web API commands. */
+    val isRestricted: Boolean
+)
+
+/** What the account is playing right now, as last reported by Spotify. */
+data class SpotifyPlaybackSnapshot(
+    val isPlaying: Boolean,
+    val progressMs: Long,
+    val trackUri: String?,
+    val durationMs: Long,
+    val deviceId: String?
 )

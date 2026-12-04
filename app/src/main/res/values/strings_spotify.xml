@@ -26,7 +26,7 @@
     <string name="spotify_login_cancel">Cancel</string>
     <string name="spotify_login_finishing">Finishing sign-in…</string>
     <string name="spotify_login_no_browser">No browser is available to open Spotify\'s sign-in page.</string>
-    <string name="spotify_login_footer">Read-only access to your saved songs and playlists. Tokens stay on this device.</string>
+    <string name="spotify_login_footer">PixelPlayer reads your saved songs and playlists and controls playback. It never changes your library, and tokens stay on this device.</string>
 
     <string name="spotify_dash_account_fallback">Spotify account</string>
     <string name="spotify_dash_library_summary">%1$d liked songs · %2$d playlists</string>
@@ -39,7 +39,13 @@
     <string name="spotify_dash_playlists_empty">No playlists yet. Sync to load your library.</string>
     <string name="spotify_dash_tracks_empty">No songs here yet</string>
     <string name="spotify_dash_tracks_unreadable">Spotify does not share the songs of playlists you only follow. Open it in Spotify to listen.</string>
-    <string name="spotify_dash_playback_note">Playing inside PixelPlayer is not built yet. Tapping a song opens it in the Spotify app.</string>
+    <string name="spotify_dash_playback_note">Tap a song to play it here. The sound comes from the Spotify app on this phone, so it has to be installed and signed in.</string>
+    <string name="spotify_play_no_device">Spotify is not running on this phone. Open it once, then come back and tap the song again.</string>
+    <string name="spotify_play_open_spotify">Open Spotify</string>
+    <string name="spotify_play_needs_reconnect">This sign-in cannot control playback. Disconnect Spotify and connect again to allow it.</string>
+    <string name="spotify_play_premium_required">Spotify only lets Premium accounts be controlled from other apps.</string>
+    <string name="spotify_play_nothing_playable">Nothing here can be played through Spotify.</string>
+    <string name="spotify_play_failed">Spotify could not play that: %1$s</string>
     <string name="spotify_dash_open_in_spotify">Open in Spotify</string>
     <string name="spotify_dash_open_failed">Could not open Spotify</string>
     <string name="spotify_dash_sync_liked">Syncing liked songs…</string>

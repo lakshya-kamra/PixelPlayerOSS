@@ -37,6 +37,7 @@ class SpotifyAuthManager @Inject constructor(
         private const val KEY_ACCESS_TOKEN = "access_token"
         private const val KEY_REFRESH_TOKEN = "refresh_token"
         private const val KEY_EXPIRES_AT = "expires_at"
+        private const val KEY_GRANTED_SCOPE = "granted_scope"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_DISPLAY_NAME = "display_name"
         private const val KEY_LAST_FULL_SYNC = "last_full_sync"
@@ -87,6 +88,16 @@ class SpotifyAuthManager @Inject constructor(
     val userId: String? get() = prefs.getString(KEY_USER_ID, null)
 
     val displayName: String? get() = prefs.getString(KEY_DISPLAY_NAME, null)
+
+    /**
+     * Whether the sign-in may control playback. Sign-ins made before playback existed were
+     * granted library access only and have to be redone.
+     */
+    val hasPlaybackScopes: Boolean
+        get() {
+            val granted = prefs.getString(KEY_GRANTED_SCOPE, null)?.split(' ')?.toSet().orEmpty()
+            return granted.containsAll(SpotifyAuthConfig.PLAYBACK_SCOPES)
+        }
 
     var lastFullSyncTime: Long
         get() = prefs.getLong(KEY_LAST_FULL_SYNC, 0L)
@@ -168,6 +179,7 @@ class SpotifyAuthManager @Inject constructor(
                         .remove(KEY_USER_ID)
                         .remove(KEY_DISPLAY_NAME)
                         .remove(KEY_LAST_FULL_SYNC)
+                        .putString(KEY_GRANTED_SCOPE, tokens.scope.orEmpty())
                         .apply()
                     storeAccessToken(tokens)
                     pendingAuthorization = null

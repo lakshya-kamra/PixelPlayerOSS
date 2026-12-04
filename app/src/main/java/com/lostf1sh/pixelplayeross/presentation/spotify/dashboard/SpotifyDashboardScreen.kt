@@ -41,12 +41,17 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lostf1sh.pixelplayeross.R
 import com.lostf1sh.pixelplayeross.data.database.SpotifyPlaylistEntity
 import com.lostf1sh.pixelplayeross.data.database.SpotifyTrackEntity
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncStage
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncState
 import com.lostf1sh.pixelplayeross.presentation.components.SmartImage
@@ -93,6 +99,32 @@ fun SpotifyDashboardScreen(
 
     BackHandler(enabled = openCollection != null) { viewModel.closeCollection() }
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        viewModel.playbackEvents.collect { event ->
+            val message = when (event) {
+                SpotifyPlaybackEvent.NoDevice -> context.getString(R.string.spotify_play_no_device)
+                SpotifyPlaybackEvent.NeedsReconnect -> context.getString(R.string.spotify_play_needs_reconnect)
+                SpotifyPlaybackEvent.PremiumRequired -> context.getString(R.string.spotify_play_premium_required)
+                SpotifyPlaybackEvent.NothingPlayable -> context.getString(R.string.spotify_play_nothing_playable)
+                is SpotifyPlaybackEvent.Failed -> context.getString(R.string.spotify_play_failed, event.message)
+            }
+            // Only a missing device has a one-tap remedy: start the Spotify app.
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (event == SpotifyPlaybackEvent.NoDevice) {
+                    context.getString(R.string.spotify_play_open_spotify)
+                } else {
+                    null
+                },
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                SpotifyLinks.openApp(context)
+            }
+        }
+    }
+
     val openInSpotify: (String) -> Unit = { uri ->
         if (!SpotifyLinks.open(context, uri)) {
             Toast.makeText(context, R.string.spotify_dash_open_failed, Toast.LENGTH_SHORT).show()
@@ -108,6 +140,7 @@ fun SpotifyDashboardScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -165,7 +198,7 @@ fun SpotifyDashboardScreen(
                         }
                     )
                 },
-                onOpenTrack = { openInSpotify(it.uri) },
+                onOpenTrack = viewModel::play,
                 cardShape = cardShape,
                 paddingValues = paddingValues
             )

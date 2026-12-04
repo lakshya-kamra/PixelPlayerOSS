@@ -39,7 +39,10 @@ class SpotifyAuthConfigTest {
         assertThat(url.queryParameter("code_challenge")).isEqualTo("challenge-value")
         assertThat(url.queryParameter("state")).isEqualTo("state-value")
         assertThat(url.queryParameter("scope"))
-            .isEqualTo("user-library-read playlist-read-private playlist-read-collaborative")
+            .isEqualTo(
+                "user-library-read playlist-read-private playlist-read-collaborative " +
+                    "user-read-playback-state user-modify-playback-state"
+            )
     }
 
     @Test

@@ -71,7 +71,7 @@ class SpotifyResponseParserTest {
     fun `the smallest cover that is large enough is chosen`() {
         val track = SpotifyResponseParser.parseTrack(JSONObject(trackJson()))
 
-        assertThat(track?.imageUrl).isEqualTo("https://i.scdn.co/image/medium")
+        assertThat(track?.imageUrl).isEqualTo("https://i.scdn.co/image/large")
     }
 
     @Test

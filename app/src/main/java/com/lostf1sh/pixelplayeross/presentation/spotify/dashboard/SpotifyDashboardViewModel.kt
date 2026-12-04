@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lostf1sh.pixelplayeross.data.database.SpotifyPlaylistEntity
 import com.lostf1sh.pixelplayeross.data.database.SpotifyTrackEntity
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackController
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -12,6 +14,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,8 +39,12 @@ sealed interface SpotifyCollection {
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SpotifyDashboardViewModel @Inject constructor(
-    private val repository: SpotifyRepository
+    private val repository: SpotifyRepository,
+    private val playbackController: SpotifyPlaybackController
 ) : ViewModel() {
+
+    /** Reasons playback could not start, for the screen to explain once each. */
+    val playbackEvents: SharedFlow<SpotifyPlaybackEvent> = playbackController.events
 
     val isLoggedIn: StateFlow<Boolean> = repository.isLoggedInFlow
     val syncState: StateFlow<SpotifySyncState> = repository.syncState
@@ -83,6 +90,11 @@ class SpotifyDashboardViewModel @Inject constructor(
 
     fun closeCollection() {
         _openCollection.value = null
+    }
+
+    /** Plays the open collection through Spotify, starting at [track]. */
+    fun play(track: SpotifyTrackEntity) {
+        playbackController.play(tracks.value, track.position)
     }
 
     fun logout() {

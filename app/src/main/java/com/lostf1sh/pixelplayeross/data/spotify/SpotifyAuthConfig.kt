@@ -25,12 +25,18 @@ object SpotifyAuthConfig {
     const val API_BASE_URL = "https://api.spotify.com/v1"
     const val DASHBOARD_URL = "https://developer.spotify.com/dashboard"
 
-    /** Read-only: saved tracks, and the user's private and collaborative playlists. */
+    /** Reading and controlling what the account is playing. */
+    val PLAYBACK_SCOPES = listOf(
+        "user-read-playback-state",
+        "user-modify-playback-state"
+    )
+
+    /** Saved tracks, the user's private and collaborative playlists, and playback control. */
     val SCOPES = listOf(
         "user-library-read",
         "playlist-read-private",
         "playlist-read-collaborative"
-    )
+    ) + PLAYBACK_SCOPES
 
     private const val VERIFIER_CHARS =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"

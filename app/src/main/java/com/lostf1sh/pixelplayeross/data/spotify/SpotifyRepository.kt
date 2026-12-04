@@ -54,6 +54,7 @@ class SpotifyRepository @Inject constructor(
     val isLoggedIn: Boolean get() = auth.isLoggedIn
     val displayName: String? get() = auth.displayName
     val savedClientId: String? get() = auth.clientId
+    val hasPlaybackScopes: Boolean get() = auth.hasPlaybackScopes
 
     val isSyncDue: Boolean
         get() = isSpotifySyncDue(auth.lastFullSyncTime, System.currentTimeMillis())
@@ -295,12 +296,22 @@ class SpotifyRepository @Inject constructor(
      * GET with the stored sign-in. A rejected access token is refreshed once and the request
      * repeated; short rate-limit waits are honoured, long ones surface as an error.
      */
-    private suspend fun authorizedGet(url: String): Result<JSONObject> {
+    private suspend fun authorizedGet(url: String): Result<JSONObject> = authorizedRequest("GET", url)
+
+    /**
+     * Any Web API call with the stored sign-in; see [authorizedGet] for how rejected tokens and
+     * rate limits are handled. Replies without a body come back as an empty object.
+     */
+    internal suspend fun authorizedRequest(
+        method: String,
+        url: String,
+        jsonBody: JSONObject? = null
+    ): Result<JSONObject> {
         var token = auth.getAccessToken().getOrElse { return Result.failure(it) }
         var tokenRefreshed = false
         var rateLimitRetries = 0
         while (true) {
-            when (val result = api.getJson(url, token)) {
+            when (val result = api.request(method, url, token, jsonBody)) {
                 is SpotifyApiResult.Success -> return Result.success(result.json)
                 SpotifyApiResult.Unauthorized -> {
                     if (tokenRefreshed) {
@@ -310,7 +321,10 @@ class SpotifyRepository @Inject constructor(
                         .getOrElse { return Result.failure(it) }
                     tokenRefreshed = true
                 }
-                SpotifyApiResult.Forbidden -> return Result.failure(SpotifyForbiddenException())
+                is SpotifyApiResult.Forbidden ->
+                    return Result.failure(SpotifyForbiddenException(result.reason, result.message))
+                is SpotifyApiResult.NotFound ->
+                    return Result.failure(SpotifyNotFoundException(result.reason))
                 is SpotifyApiResult.RateLimited -> {
                     val waitSeconds = result.retryAfterSeconds ?: DEFAULT_RATE_LIMIT_WAIT_SECONDS
                     if (rateLimitRetries >= MAX_RATE_LIMIT_RETRIES || waitSeconds > MAX_RATE_LIMIT_WAIT_SECONDS) {
@@ -352,7 +366,16 @@ data class SpotifySyncSummary(
 
 class SpotifyApiException(val code: Int, message: String) : Exception(message)
 
-class SpotifyForbiddenException : Exception("Spotify does not allow access to this item")
+class SpotifyForbiddenException(
+    /** Spotify's machine-readable cause, e.g. `PREMIUM_REQUIRED`. */
+    val reason: String? = null,
+    message: String? = null
+) : Exception(message ?: "Spotify does not allow access to this item")
+
+class SpotifyNotFoundException(
+    /** `NO_ACTIVE_DEVICE` when a player command found nothing to play on. */
+    val reason: String?
+) : Exception("Spotify could not find what was asked for")
 
 class SpotifyRateLimitException(val retryAfterSeconds: Long) : Exception(
     if (retryAfterSeconds >= 120) {
