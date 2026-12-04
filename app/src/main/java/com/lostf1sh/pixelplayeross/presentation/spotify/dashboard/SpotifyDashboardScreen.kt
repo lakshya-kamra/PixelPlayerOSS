@@ -41,17 +41,16 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,30 +98,11 @@ fun SpotifyDashboardScreen(
 
     BackHandler(enabled = openCollection != null) { viewModel.closeCollection() }
 
-    val snackbarHostState = remember { SnackbarHostState() }
+    // Shown as a card at the top: the app's floating navigation bar covers the bottom of the
+    // screen, where a snackbar would sit.
+    var playbackProblem by remember { mutableStateOf<SpotifyPlaybackEvent?>(null) }
     LaunchedEffect(Unit) {
-        viewModel.playbackEvents.collect { event ->
-            val message = when (event) {
-                SpotifyPlaybackEvent.NoDevice -> context.getString(R.string.spotify_play_no_device)
-                SpotifyPlaybackEvent.NeedsReconnect -> context.getString(R.string.spotify_play_needs_reconnect)
-                SpotifyPlaybackEvent.PremiumRequired -> context.getString(R.string.spotify_play_premium_required)
-                SpotifyPlaybackEvent.NothingPlayable -> context.getString(R.string.spotify_play_nothing_playable)
-                is SpotifyPlaybackEvent.Failed -> context.getString(R.string.spotify_play_failed, event.message)
-            }
-            // Only a missing device has a one-tap remedy: start the Spotify app.
-            val result = snackbarHostState.showSnackbar(
-                message = message,
-                actionLabel = if (event == SpotifyPlaybackEvent.NoDevice) {
-                    context.getString(R.string.spotify_play_open_spotify)
-                } else {
-                    null
-                },
-                duration = SnackbarDuration.Long
-            )
-            if (result == SnackbarResult.ActionPerformed) {
-                SpotifyLinks.openApp(context)
-            }
-        }
+        viewModel.playbackEvents.collect { playbackProblem = it }
     }
 
     val openInSpotify: (String) -> Unit = { uri ->
@@ -140,7 +120,6 @@ fun SpotifyDashboardScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -171,7 +150,17 @@ fun SpotifyDashboardScreen(
                 }
             )
         }
-    ) { paddingValues ->
+    ) { scaffoldPadding ->
+      Column(modifier = Modifier.fillMaxSize().padding(scaffoldPadding)) {
+        playbackProblem?.let { problem ->
+            PlaybackProblemCard(
+                problem = problem,
+                onOpenSpotify = { SpotifyLinks.openApp(context) },
+                onDismiss = { playbackProblem = null },
+                cardShape = cardShape
+            )
+        }
+        val paddingValues = PaddingValues(0.dp)
         if (collection == null) {
             LibraryOverview(
                 displayName = viewModel.displayName,
@@ -198,10 +187,57 @@ fun SpotifyDashboardScreen(
                         }
                     )
                 },
-                onOpenTrack = viewModel::play,
+                onOpenTrack = { track ->
+                    playbackProblem = null
+                    viewModel.play(track)
+                },
                 cardShape = cardShape,
                 paddingValues = paddingValues
             )
+        }
+      }
+    }
+}
+
+@Composable
+private fun PlaybackProblemCard(
+    problem: SpotifyPlaybackEvent,
+    onOpenSpotify: () -> Unit,
+    onDismiss: () -> Unit,
+    cardShape: AbsoluteSmoothCornerShape
+) {
+    val message = when (problem) {
+        SpotifyPlaybackEvent.NoDevice -> stringResource(R.string.spotify_play_no_device)
+        SpotifyPlaybackEvent.NeedsReconnect -> stringResource(R.string.spotify_play_needs_reconnect)
+        SpotifyPlaybackEvent.PremiumRequired -> stringResource(R.string.spotify_play_premium_required)
+        SpotifyPlaybackEvent.NothingPlayable -> stringResource(R.string.spotify_play_nothing_playable)
+        is SpotifyPlaybackEvent.Failed -> stringResource(R.string.spotify_play_failed, problem.message)
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    ) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = RoundedSans,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                // Only a missing device has a one-tap remedy: start the Spotify app.
+                if (problem == SpotifyPlaybackEvent.NoDevice) {
+                    TextButton(onClick = onOpenSpotify) {
+                        Text(stringResource(R.string.spotify_play_open_spotify), fontFamily = RoundedSans)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.spotify_dash_dismiss), fontFamily = RoundedSans)
+                }
+            }
         }
     }
 }
@@ -224,7 +260,7 @@ private fun LibraryOverview(
         modifier = Modifier
             .fillMaxSize()
             .padding(paddingValues),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 168.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (syncState != SpotifySyncState.Idle) {
@@ -522,7 +558,7 @@ private fun CollectionTracks(
         modifier = Modifier
             .fillMaxSize()
             .padding(paddingValues),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 168.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         item(key = "collection-header") {
