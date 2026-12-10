@@ -47,6 +47,10 @@ import com.lostf1sh.pixelplayeross.data.model.Lyrics
 import com.lostf1sh.pixelplayeross.data.model.LyricsSourcePreference
 import com.lostf1sh.pixelplayeross.data.model.SearchFilterType
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlayerBridge
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrackUri
 import com.lostf1sh.pixelplayeross.data.model.SortOption
 import com.lostf1sh.pixelplayeross.data.model.toLibraryTabIdOrNull
 import com.lostf1sh.pixelplayeross.data.provider.SharedArtworkContentProvider
@@ -301,7 +305,8 @@ class PlayerViewModel @Inject constructor(
     val playlistSelectionStateHolder: PlaylistSelectionStateHolder,
     private val sessionToken: SessionToken,
     private val mediaControllerFactory: com.lostf1sh.pixelplayeross.data.media.MediaControllerFactory,
-    private val dispatchers: DispatcherProvider
+    private val dispatchers: DispatcherProvider,
+    private val spotifyBridge: SpotifyPlayerBridge
 ) : ViewModel() {
 
     private val _playerUiState = MutableStateFlow(PlayerUiState())
@@ -1215,9 +1220,32 @@ class PlayerViewModel @Inject constructor(
     private val _playbackAudioMetadata = MutableStateFlow(PlaybackAudioMetadata())
     val playbackAudioMetadata: StateFlow<PlaybackAudioMetadata> = _playbackAudioMetadata.asStateFlow()
 
-    val favoriteSongIds: StateFlow<Set<String>> = musicRepository
-        .getFavoriteSongIdsFlow()
+    /**
+     * Favourite local songs together with the songs liked on Spotify, so one heart serves
+     * both. A Spotify song's id is its URI, which no local song can have.
+     */
+    val favoriteSongIds: StateFlow<Set<String>> = combine(
+        musicRepository.getFavoriteSongIdsFlow(),
+        spotifyBridge.likedSongIds
+    ) { local, spotify -> if (spotify.isEmpty()) local else local + spotify }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    init {
+        // Playback that Spotify refused has no screen of its own to say so on.
+        viewModelScope.launch {
+            spotifyBridge.playbackEvents.collect { event ->
+                _toastEvents.emit(spotifyPlaybackMessage(event))
+            }
+        }
+    }
+
+    private fun spotifyPlaybackMessage(event: SpotifyPlaybackEvent): String = when (event) {
+        SpotifyPlaybackEvent.NoDevice -> context.getString(R.string.spotify_play_no_device)
+        SpotifyPlaybackEvent.NeedsReconnect -> context.getString(R.string.spotify_play_needs_reconnect)
+        SpotifyPlaybackEvent.PremiumRequired -> context.getString(R.string.spotify_play_premium_required)
+        SpotifyPlaybackEvent.NothingPlayable -> context.getString(R.string.spotify_play_nothing_playable)
+        is SpotifyPlaybackEvent.Failed -> context.getString(R.string.spotify_play_failed, event.message)
+    }
 
     val isCurrentSongFavorite: StateFlow<Boolean> = combine(
         stablePlayerState
@@ -2900,7 +2928,11 @@ class PlayerViewModel @Inject constructor(
         directPlaybackJob = viewModelScope.launch {
             transitionSchedulerJob?.cancel()
 
-            val validSongs = hydrateSongsIfNeeded(songsToPlay)
+            // A list can hold both kinds (search results do); only the tapped kind is queued.
+            val startsOnSpotify = startSong.isSpotifyTrack()
+            val sameSourceSongs = songsToPlay.filter { it.isSpotifyTrack() == startsOnSpotify }
+            val validSongs =
+                if (startsOnSpotify) sameSourceSongs else hydrateSongsIfNeeded(sameSourceSongs)
             throwIfDirectPlaybackRequestIsStale(requestToken)
 
             if (validSongs.isEmpty()) {
@@ -3139,6 +3171,11 @@ class PlayerViewModel @Inject constructor(
         }
         val effectiveStartSong = songsToPlay.firstOrNull { it.id == startSong.id } ?: songsToPlay.first()
 
+        if (effectiveStartSong.isSpotifyTrack()) {
+            playOnSpotify(songsToPlay, effectiveStartSong, queueName)
+            return
+        }
+
         if (playlistId != null && queueName != "None") {
             appShortcutManager.updateLastPlaylistShortcut(playlistId, queueName)
         }
@@ -3197,6 +3234,55 @@ class PlayerViewModel @Inject constructor(
         } else {
             playSongsAction()
         }
+    }
+
+    /**
+     * Starts [songs] on Spotify. The sound comes from the Spotify app; the playback service
+     * makes a player that steers it the session's player, and this screen follows that
+     * player as it follows the local one.
+     */
+    private fun playOnSpotify(songs: List<Song>, startSong: Song, queueName: String) {
+        val spotifySongs = songs.filter { it.isSpotifyTrack() }
+        val startIndex = spotifySongs.indexOfFirst { it.id == startSong.id }.coerceAtLeast(0)
+        pendingQueueSegmentsJob?.cancel()
+        if (!spotifyBridge.play(spotifySongs, startIndex)) {
+            clearPreparingSongIfMatching()
+            return
+        }
+        _playerUiState.update {
+            it.copy(
+                currentPlaybackQueue = spotifySongs.toPlaybackQueue(),
+                currentQueueSourceName = queueName,
+                isLoadingInitialSongs = false
+            )
+        }
+        playbackStateHolder.updateStablePlayerState {
+            it.copy(
+                currentSong = startSong,
+                currentMediaItemIndex = startIndex,
+                isPlaying = true,
+                playWhenReady = true,
+                totalDuration = startSong.duration.coerceAtLeast(0L)
+            )
+        }
+        _isSheetVisible.value = true
+    }
+
+    /**
+     * Whether [song] can join what is playing. Spotify tracks and everything else are played
+     * by different players, so a queue holds one kind or the other. With nothing playing, a
+     * Spotify track is simply started.
+     */
+    private fun canJoinCurrentQueue(song: Song): Boolean {
+        val playing = playbackStateHolder.stablePlayerState.value.currentSong
+        if (playing == null) {
+            if (!song.isSpotifyTrack()) return true
+            playSongs(listOf(song), song)
+            return false
+        }
+        if (playing.isSpotifyTrack() == song.isSpotifyTrack()) return true
+        sendToast(context.getString(R.string.spotify_queue_mixed))
+        return false
     }
 
     private suspend fun buildResolvedPlaybackMediaItem(
@@ -3282,7 +3368,24 @@ class PlayerViewModel @Inject constructor(
         playbackStateHolder.cycleRepeatMode()
     }
 
-    private suspend fun setFavoriteStatusEverywhere(songId: String, isFavorite: Boolean) {
+    /**
+     * Marks a song as a favourite or not. A Spotify track is liked on Spotify itself, which
+     * needs the [song] and not just its id; a refusal is shown and the heart stays as it was.
+     */
+    private suspend fun setFavoriteStatusEverywhere(songId: String, isFavorite: Boolean, song: Song? = null) {
+        if (isSpotifyTrackUri(songId)) {
+            val spotifySong = song?.takeIf { it.id == songId } ?: return
+            spotifyBridge.setLiked(spotifySong, isFavorite).onFailure { error ->
+                Timber.w(error, "Spotify would not change the like on %s", songId)
+                _toastEvents.emit(
+                    context.getString(
+                        if (spotifyBridge.canEditLibrary) R.string.spotify_like_failed
+                        else R.string.spotify_like_needs_reconnect
+                    )
+                )
+            }
+            return
+        }
         musicRepository.setFavoriteStatus(songId, isFavorite)
     }
 
@@ -3291,7 +3394,7 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             val favoriteSongId = resolveFavoriteSongId(currentSong) ?: return@launch
             val currentlyFavorite = favoriteSongIds.value.contains(favoriteSongId)
-            setFavoriteStatusEverywhere(favoriteSongId, !currentlyFavorite)
+            setFavoriteStatusEverywhere(favoriteSongId, !currentlyFavorite, currentSong)
         }
     }
 
@@ -3300,12 +3403,13 @@ class PlayerViewModel @Inject constructor(
             val favoriteSongId = resolveFavoriteSongId(song) ?: return@launch
             val currentlyFavorite = favoriteSongIds.value.contains(favoriteSongId)
             val targetFavoriteState = if (removing) false else !currentlyFavorite
-            setFavoriteStatusEverywhere(favoriteSongId, targetFavoriteState)
+            setFavoriteStatusEverywhere(favoriteSongId, targetFavoriteState, song)
         }
     }
 
     private suspend fun resolveFavoriteSongId(song: Song?): String? {
         song ?: return null
+        if (song.isSpotifyTrack()) return song.id
         if (song.id.toLongOrNull() != null) {
             return song.id
         }
@@ -3371,6 +3475,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun addSongToQueue(song: Song) {
+        if (!canJoinCurrentQueue(song)) return
         mediaController?.let { controller ->
             val mediaItem = buildPlaybackMediaItem(song)
             controller.addMediaItem(mediaItem)
@@ -3378,6 +3483,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun addSongNextToQueue(song: Song) {
+        if (!canJoinCurrentQueue(song)) return
         mediaController?.let { controller ->
             val mediaItem = buildPlaybackMediaItem(song)
 
@@ -3621,7 +3727,7 @@ class PlayerViewModel @Inject constructor(
             var likedCount = 0
             songs.forEach { song ->
                 if (!favIds.contains(song.id)) {
-                    setFavoriteStatusEverywhere(song.id, true)
+                    setFavoriteStatusEverywhere(song.id, true, song)
                     favIds.add(song.id)
                     likedCount++
                 }
@@ -3650,7 +3756,7 @@ class PlayerViewModel @Inject constructor(
             var unlikedCount = 0
             songs.forEach { song ->
                 if (favIds.contains(song.id)) {
-                    setFavoriteStatusEverywhere(song.id, false)
+                    setFavoriteStatusEverywhere(song.id, false, song)
                     favIds.remove(song.id)
                     unlikedCount++
                 }

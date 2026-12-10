@@ -26,7 +26,7 @@
     <string name="spotify_login_cancel">Cancel</string>
     <string name="spotify_login_finishing">Finishing sign-in…</string>
     <string name="spotify_login_no_browser">No browser is available to open Spotify\'s sign-in page.</string>
-    <string name="spotify_login_footer">PixelPlayer reads your saved songs and playlists and controls playback. It never changes your library, and tokens stay on this device.</string>
+    <string name="spotify_login_footer">PixelPlayer reads your saved songs and playlists and controls playback. It changes your library only when you like a song or edit a playlist here. Tokens stay on this device.</string>
 
     <string name="spotify_dash_account_fallback">Spotify account</string>
     <string name="spotify_dash_library_summary">%1$d liked songs · %2$d playlists</string>
@@ -46,6 +46,9 @@
     <string name="spotify_play_premium_required">Spotify only lets Premium accounts be controlled from other apps.</string>
     <string name="spotify_play_nothing_playable">Nothing here can be played through Spotify.</string>
     <string name="spotify_play_failed">Spotify could not play that: %1$s</string>
+    <string name="spotify_queue_mixed">Spotify songs and your own music play separately, so they cannot share a queue.</string>
+    <string name="spotify_like_failed">Spotify did not save that. Check your connection and try again.</string>
+    <string name="spotify_like_needs_reconnect">This sign-in cannot change your Spotify library. Disconnect Spotify and connect again to allow it.</string>
     <string name="spotify_dash_open_in_spotify">Open in Spotify</string>
     <string name="spotify_dash_open_failed">Could not open Spotify</string>
     <string name="spotify_dash_sync_liked">Syncing liked songs…</string>

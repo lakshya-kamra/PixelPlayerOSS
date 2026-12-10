@@ -89,6 +89,11 @@ class PlayerViewModelTest {
     private val mockQueueUndoStateHolder: QueueUndoStateHolder = mockk(relaxed = true)
     private val mockPlaylistDismissUndoStateHolder: PlaylistDismissUndoStateHolder = mockk(relaxed = true)
     private val mockPlaybackStateHolder: PlaybackStateHolder = mockk(relaxed = true)
+    private val mockSpotifyBridge: com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlayerBridge =
+        mockk(relaxed = true) {
+            every { likedSongIds } returns kotlinx.coroutines.flow.flowOf(emptySet())
+            every { playbackEvents } returns kotlinx.coroutines.flow.MutableSharedFlow()
+        }
     private val mockConnectivityStateHolder: ConnectivityStateHolder = mockk(relaxed = true)
     private val mockSleepTimerStateHolder: SleepTimerStateHolder = mockk(relaxed = true)
     private val mockSearchStateHolder: SearchStateHolder = mockk(relaxed = true)
@@ -258,7 +263,8 @@ class PlayerViewModelTest {
             mockPlaylistSelectionStateHolder,
             sessionToken,
             mockMediaControllerFactory,
-            testDispatchers
+            testDispatchers,
+            mockSpotifyBridge
         )
     }
 
