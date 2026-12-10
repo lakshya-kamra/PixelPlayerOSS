@@ -46,6 +46,7 @@
     <string name="spotify_play_premium_required">Spotify only lets Premium accounts be controlled from other apps.</string>
     <string name="spotify_play_nothing_playable">Nothing here can be played through Spotify.</string>
     <string name="spotify_play_failed">Spotify could not play that: %1$s</string>
+    <string name="spotify_album_load_failed">Could not load this album from Spotify. Check your connection and try again.</string>
     <string name="spotify_queue_mixed">Spotify songs and your own music play separately, so they cannot share a queue.</string>
     <string name="spotify_like_failed">Spotify did not save that. Check your connection and try again.</string>
     <string name="spotify_like_needs_reconnect">This sign-in cannot change your Spotify library. Disconnect Spotify and connect again to allow it.</string>

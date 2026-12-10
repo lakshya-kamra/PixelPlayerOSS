@@ -626,7 +626,7 @@ fun GenreDetailScreen(
                         onDeleteFromDevice = playerViewModel::deleteFromDevice,
                         onNavigateToAlbum = {
                             navController.navigateSafelyReplacing(
-                                route = com.lostf1sh.pixelplayeross.presentation.navigation.Screen.AlbumDetail.createRoute(song.albumId),
+                                route = com.lostf1sh.pixelplayeross.presentation.navigation.Screen.AlbumDetail.routeFor(song),
                                 patternToPop = com.lostf1sh.pixelplayeross.presentation.navigation.Screen.AlbumDetail.route
                             )
                             showSongOptionsSheet = null

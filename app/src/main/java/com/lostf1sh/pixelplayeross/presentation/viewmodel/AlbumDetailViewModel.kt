@@ -8,6 +8,11 @@ import com.lostf1sh.pixelplayeross.data.model.Album
 import com.lostf1sh.pixelplayeross.data.model.Song
 import com.lostf1sh.pixelplayeross.data.repository.MusicRepository
 import com.lostf1sh.pixelplayeross.data.offline.CloudOfflineRepository
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
+import com.lostf1sh.pixelplayeross.data.spotify.toAlbum
+import com.lostf1sh.pixelplayeross.data.spotify.toSong
+import com.lostf1sh.pixelplayeross.presentation.navigation.Screen
+import timber.log.Timber
 import com.lostf1sh.pixelplayeross.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -35,6 +40,7 @@ class AlbumDetailViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val musicRepository: MusicRepository,
     private val cloudOfflineRepository: CloudOfflineRepository,
+    private val spotifyCatalog: SpotifyCatalog,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -45,10 +51,15 @@ class AlbumDetailViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     private var loadedAlbumId: Long? = null
+    private var loadedSpotifyAlbumId: String? = null
 
     init {
         val albumIdString: String? = savedStateHandle.get("albumId")
-        if (albumIdString != null) {
+        val spotifyAlbumId = Screen.AlbumDetail.spotifyAlbumId(albumIdString)
+        if (spotifyAlbumId != null) {
+            loadedSpotifyAlbumId = spotifyAlbumId
+            loadSpotifyAlbum(spotifyAlbumId)
+        } else if (albumIdString != null) {
             val albumId = albumIdString.toLongOrNull()
             if (albumId != null) {
                 loadedAlbumId = albumId
@@ -111,7 +122,39 @@ class AlbumDetailViewModel @Inject constructor(
 
     /** Re-attempts loading the album after a failure (wired to the error-state retry button). */
     fun retry() {
-        loadedAlbumId?.let { loadAlbumData(it) }
+        val spotifyAlbumId = loadedSpotifyAlbumId
+        if (spotifyAlbumId != null) loadSpotifyAlbum(spotifyAlbumId) else loadedAlbumId?.let { loadAlbumData(it) }
+    }
+
+    /**
+     * Loads an album from Spotify's catalogue and shows it as one of the app's own, so the
+     * screen needs no second version. Tracks Spotify will not play here are left out.
+     */
+    private fun loadSpotifyAlbum(spotifyAlbumId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            val album = spotifyCatalog.album(spotifyAlbumId).getOrElse { error ->
+                showSpotifyAlbumFailure(error)
+                return@launch
+            }
+            val tracks = spotifyCatalog.albumTracks(album).getOrElse { error ->
+                showSpotifyAlbumFailure(error)
+                return@launch
+            }
+            _uiState.value = AlbumDetailUiState(
+                album = album.toAlbum(),
+                songs = tracks.filter { it.isPlayable }.map { it.toSong() },
+                isLoading = false
+            )
+        }
+    }
+
+    private fun showSpotifyAlbumFailure(error: Throwable) {
+        Timber.w(error, "Could not load an album from Spotify")
+        _uiState.value = AlbumDetailUiState(
+            error = context.getString(R.string.spotify_album_load_failed),
+            isLoading = false
+        )
     }
 
     fun update(songs: List<Song>) {

@@ -2,7 +2,9 @@ package com.lostf1sh.pixelplayeross.data.spotify
 
 import androidx.media3.common.MediaItem
 import com.lostf1sh.pixelplayeross.data.database.SpotifyTrackEntity
+import com.lostf1sh.pixelplayeross.data.model.Album
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyAlbum
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTrack
 import com.lostf1sh.pixelplayeross.utils.MediaItemBuilder
 import java.util.concurrent.ConcurrentHashMap
@@ -40,6 +42,22 @@ fun SpotifyTrack.toSong(): Song {
 }
 
 fun SpotifyTrackEntity.toSong(): Song = toTrack().toSong()
+
+/**
+ * A Spotify album as one of the app's albums, for the album screen. Library albums have
+ * positive ids; this one gets a negative id made from its Spotify id, which nothing looks
+ * up but which keeps one album's title styling apart from another's.
+ */
+fun SpotifyAlbum.toAlbum(): Album = Album(
+    id = -2L - (id.hashCode().toLong() and 0x7FFFFFFFL),
+    title = name,
+    artist = artist,
+    year = year,
+    dateAdded = 0L,
+    albumArtUriString = imageUrl,
+    songCount = totalTracks,
+    albumArtist = artist
+)
 
 fun SpotifyTrackEntity.toTrack(): SpotifyTrack = SpotifyTrack(
     id = spotifyId,

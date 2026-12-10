@@ -1,5 +1,9 @@
 package com.lostf1sh.pixelplayeross.presentation.navigation
 
+import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyAlbumIds
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
+
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 
@@ -53,7 +57,25 @@ sealed class Screen(val route: String) {
     }
     object DJSpace : Screen("dj_space")
     object AlbumDetail : Screen("album_detail/{albumId}") {
+        /** Marks an album id in the route as one of Spotify's rather than the library's. */
+        private const val SPOTIFY_PREFIX = "spotify-"
+
         fun createRoute(albumId: Long) = "album_detail/$albumId"
+
+        fun createSpotifyRoute(spotifyAlbumId: String) = "album_detail/$SPOTIFY_PREFIX$spotifyAlbumId"
+
+        /** The album [song] is on, wherever that album lives. */
+        fun routeFor(song: Song): String {
+            val spotifyAlbumId = if (song.isSpotifyTrack()) SpotifyAlbumIds.of(song.id) else null
+            return if (spotifyAlbumId != null) createSpotifyRoute(spotifyAlbumId) else createRoute(song.albumId)
+        }
+
+        /** The Spotify album id in the route's `albumId` argument, or null for a library album. */
+        fun spotifyAlbumId(routeArgument: String?): String? =
+            routeArgument
+                ?.takeIf { it.startsWith(SPOTIFY_PREFIX) }
+                ?.removePrefix(SPOTIFY_PREFIX)
+                ?.takeIf { it.isNotBlank() }
     }
 
     object ArtistDetail : Screen("artist_detail/{artistId}") {

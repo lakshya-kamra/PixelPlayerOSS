@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.lostf1sh.pixelplayeross.R
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
 import com.lostf1sh.pixelplayeross.data.offline.CloudOfflineRepository
 import com.lostf1sh.pixelplayeross.data.offline.OfflineDownloadStatus
 import com.lostf1sh.pixelplayeross.presentation.components.subcomps.AutoSizingTextToFill
@@ -146,6 +147,8 @@ fun SongInfoBottomSheet(
     val offlineDownload by songInfoViewModel.offlineDownload.collectAsStateWithLifecycle()
     val musicBrainzState by songInfoViewModel.musicBrainzState.collectAsStateWithLifecycle()
     val isCloudSong = remember(song.contentUriString) { CloudOfflineRepository.isCloudSong(song) }
+    // A Spotify track is no file: it cannot be deleted, downloaded or made a ringtone.
+    val isSpotifySong = remember(song.id) { song.isSpotifyTrack() }
     val offlineFilePath = offlineDownload?.takeIf {
         it.sourceUri == song.contentUriString && it.status == OfflineDownloadStatus.COMPLETE
     }?.localPath
@@ -600,68 +603,70 @@ fun SongInfoBottomSheet(
                                                     Text(stringResource(R.string.shortcut_playlist_short))
                                                 }
 
-                                                FilledTonalButton(
-                                                    modifier = Modifier
-                                                        .weight(0.5f)
-                                                        .heightIn(min = 66.dp),
-                                                    colors = if (isCloudSong) {
-                                                        ButtonDefaults.filledTonalButtonColors(
-                                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                                        )
-                                                    } else {
-                                                        ButtonDefaults.filledTonalButtonColors(
-                                                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                                                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                                        )
-                                                    },
-                                                    shape = CircleShape,
-                                                    onClick = {
-                                                        if (isCloudSong) {
-                                                            when (offlineDownload?.status) {
-                                                                OfflineDownloadStatus.FAILED ->
-                                                                    songInfoViewModel.retryOfflineDownload(song)
-                                                                else -> songInfoViewModel.toggleOfflineDownload(song)
-                                                            }
+                                                if (!isSpotifySong) {
+                                                    FilledTonalButton(
+                                                        modifier = Modifier
+                                                            .weight(0.5f)
+                                                            .heightIn(min = 66.dp),
+                                                        colors = if (isCloudSong) {
+                                                            ButtonDefaults.filledTonalButtonColors(
+                                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                            )
                                                         } else {
-                                                            (context as? Activity)?.let { activity ->
-                                                                onDeleteFromDevice(activity, song) { result ->
-                                                                    if (result) {
-                                                                        removeFromListTrigger()
-                                                                        onDismiss()
+                                                            ButtonDefaults.filledTonalButtonColors(
+                                                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                                            )
+                                                        },
+                                                        shape = CircleShape,
+                                                        onClick = {
+                                                            if (isCloudSong) {
+                                                                when (offlineDownload?.status) {
+                                                                    OfflineDownloadStatus.FAILED ->
+                                                                        songInfoViewModel.retryOfflineDownload(song)
+                                                                    else -> songInfoViewModel.toggleOfflineDownload(song)
+                                                                }
+                                                            } else {
+                                                                (context as? Activity)?.let { activity ->
+                                                                    onDeleteFromDevice(activity, song) { result ->
+                                                                        if (result) {
+                                                                            removeFromListTrigger()
+                                                                            onDismiss()
+                                                                        }
                                                                     }
                                                                 }
                                                             }
                                                         }
-                                                    }
-                                                ) {
-                                                    Icon(
-                                                        when (offlineDownload?.status) {
-                                                            OfflineDownloadStatus.COMPLETE -> Icons.Rounded.CloudDone
-                                                            else -> if (isCloudSong) Icons.Rounded.CloudDownload else Icons.Default.DeleteForever
-                                                        },
-                                                        contentDescription = stringResource(
-                                                            if (isCloudSong) R.string.cloud_download_action else R.string.delete_action
+                                                    ) {
+                                                        Icon(
+                                                            when (offlineDownload?.status) {
+                                                                OfflineDownloadStatus.COMPLETE -> Icons.Rounded.CloudDone
+                                                                else -> if (isCloudSong) Icons.Rounded.CloudDownload else Icons.Default.DeleteForever
+                                                            },
+                                                            contentDescription = stringResource(
+                                                                if (isCloudSong) R.string.cloud_download_action else R.string.delete_action
+                                                            )
                                                         )
-                                                    )
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(
-                                                        when (offlineDownload?.status) {
-                                                            OfflineDownloadStatus.QUEUED -> stringResource(R.string.cloud_download_queued)
-                                                            OfflineDownloadStatus.DOWNLOADING -> offlineDownload?.progress
-                                                                ?.let { stringResource(R.string.cloud_download_progress, (it * 100).toInt()) }
-                                                                ?: stringResource(R.string.cloud_downloading)
-                                                            OfflineDownloadStatus.COMPLETE -> stringResource(R.string.cloud_remove_download)
-                                                            OfflineDownloadStatus.FAILED -> stringResource(R.string.cloud_download_retry)
-                                                            null -> if (isCloudSong) {
-                                                                stringResource(R.string.cloud_download_action)
-                                                            } else {
-                                                                stringResource(R.string.delete_action)
-                                                            }
-                                                        },
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            when (offlineDownload?.status) {
+                                                                OfflineDownloadStatus.QUEUED -> stringResource(R.string.cloud_download_queued)
+                                                                OfflineDownloadStatus.DOWNLOADING -> offlineDownload?.progress
+                                                                    ?.let { stringResource(R.string.cloud_download_progress, (it * 100).toInt()) }
+                                                                    ?: stringResource(R.string.cloud_downloading)
+                                                                OfflineDownloadStatus.COMPLETE -> stringResource(R.string.cloud_remove_download)
+                                                                OfflineDownloadStatus.FAILED -> stringResource(R.string.cloud_download_retry)
+                                                                null -> if (isCloudSong) {
+                                                                    stringResource(R.string.cloud_download_action)
+                                                                } else {
+                                                                    stringResource(R.string.delete_action)
+                                                                }
+                                                            },
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -682,7 +687,7 @@ fun SongInfoBottomSheet(
                                             }
                                         }
 
-                                        if (!isCloudSong) {
+                                        if (!isCloudSong && !isSpotifySong) {
                                             item {
                                                 RingtoneActionButton(
                                                     modifier = Modifier

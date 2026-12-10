@@ -579,7 +579,7 @@ fun HomeScreen(
                                     },
                                     onNavigateToAlbum = { song ->
                                         navController.navigateSafelyReplacing(
-                                            route = Screen.AlbumDetail.createRoute(song.albumId),
+                                            route = Screen.AlbumDetail.routeFor(song),
                                             patternToPop = Screen.AlbumDetail.route
                                         )
                                     },
@@ -655,7 +655,7 @@ fun HomeScreen(
                                 },
                                 onNavigateToAlbum = { song ->
                                     navController.navigateSafelyReplacing(
-                                        route = Screen.AlbumDetail.createRoute(song.albumId),
+                                        route = Screen.AlbumDetail.routeFor(song),
                                         patternToPop = Screen.AlbumDetail.route
                                     )
                                 },
@@ -840,7 +840,7 @@ fun HomeScreen(
             },
             onNavigateToAlbum = { selectedSong ->
                 navController.navigateSafelyReplacing(
-                    route = Screen.AlbumDetail.createRoute(selectedSong.albumId),
+                    route = Screen.AlbumDetail.routeFor(selectedSong),
                     patternToPop = Screen.AlbumDetail.route
                 )
             },
