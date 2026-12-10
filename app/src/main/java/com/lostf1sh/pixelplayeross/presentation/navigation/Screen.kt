@@ -109,6 +109,9 @@ sealed class Screen(val route: String) {
     object NavidromeDashboard : Screen("navidrome_dashboard")
     object JellyfinDashboard : Screen("jellyfin_dashboard")
     object SpotifyDashboard : Screen("spotify_dashboard")
+    object SpotifyArtist : Screen("spotify_artist/{artistId}") {
+        fun createRoute(spotifyArtistId: String) = "spotify_artist/$spotifyArtistId"
+    }
     object CloudDownloads : Screen("cloud_downloads")
     object Updates : Screen("updates")
 

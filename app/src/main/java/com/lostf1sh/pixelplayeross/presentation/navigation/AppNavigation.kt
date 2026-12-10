@@ -701,6 +701,28 @@ fun AppNavigation(
                 }
             }
             composable(
+                route = Screen.SpotifyArtist.route,
+                arguments = listOf(navArgument("artistId") { type = NavType.StringType }),
+                enterTransition = { enterTransition() },
+                exitTransition = { exitTransition() },
+                popEnterTransition = { popEnterTransition() },
+                popExitTransition = { popExitTransition() },
+            ) { backStackEntry ->
+                val artistId = backStackEntry.arguments?.getString("artistId")
+                if (artistId != null) {
+                    ScreenWrapper(navController = navController, playerViewModel = playerViewModel) {
+                        com.lostf1sh.pixelplayeross.presentation.spotify.catalog.SpotifyArtistScreen(
+                            artistId = artistId,
+                            onBack = { navController.popBackStack() },
+                            onAlbumClick = { albumId ->
+                                navController.navigateSafely(Screen.AlbumDetail.createSpotifyRoute(albumId))
+                            },
+                            onPlay = playerViewModel::playSpotifyContext
+                        )
+                    }
+                }
+            }
+            composable(
                 Screen.CloudDownloads.route,
                 enterTransition = { enterTransition() },
                 exitTransition = { exitTransition() },

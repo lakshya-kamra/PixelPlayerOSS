@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="spotify_artist_load_failed">Could not load this artist from Spotify. Check your connection and try again.</string>
+    <string name="spotify_artist_releases">Albums and singles</string>
+    <string name="spotify_artist_no_releases">Spotify lists no albums or singles for this artist.</string>
+</resources>

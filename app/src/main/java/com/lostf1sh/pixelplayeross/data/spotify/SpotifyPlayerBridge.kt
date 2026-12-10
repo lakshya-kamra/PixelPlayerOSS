@@ -32,6 +32,12 @@ class SpotifyPlayerBridge @Inject constructor(
      */
     fun play(songs: List<Song>, startIndex: Int): Boolean = playback.play(songs, startIndex)
 
+    /**
+     * Plays an album, artist or playlist by its Spotify URI, in Spotify's own order. Returns
+     * false, having reported why, if nothing was started.
+     */
+    fun playContext(contextUri: String): Boolean = playback.playContext(contextUri)
+
     suspend fun setLiked(song: Song, liked: Boolean): Result<Unit> =
         editor.setLiked(song.toSpotifyTrack(), liked)
 }

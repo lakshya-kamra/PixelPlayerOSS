@@ -4356,6 +4356,18 @@ class PlayerViewModel @Inject constructor(
         searchStateHolder.updateSearchFilter(filterType)
     }
 
+    /** Whether Spotify is still being asked about the current search. */
+    val isSearchingSpotify: StateFlow<Boolean> get() = searchStateHolder.isSearchingSpotify
+
+    /**
+     * Plays a Spotify album, artist or playlist by its URI, in Spotify's own order. The queue
+     * shown fills in as Spotify reports what it is playing.
+     */
+    fun playSpotifyContext(contextUri: String) {
+        cancelPendingFullQueuePlayback()
+        spotifyBridge.playContext(contextUri)
+    }
+
     fun loadSearchHistory(limit: Int = 15) {
         searchStateHolder.loadSearchHistory(limit)
     }

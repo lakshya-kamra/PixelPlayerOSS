@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -80,7 +81,12 @@ import com.lostf1sh.pixelplayeross.data.model.SearchFilterType
 import com.lostf1sh.pixelplayeross.data.model.SearchHistoryItem
 import com.lostf1sh.pixelplayeross.data.model.SearchResultItem
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyAlbum
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyArtist
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPlaylist
 import com.lostf1sh.pixelplayeross.presentation.components.SmartImage
+import com.lostf1sh.pixelplayeross.presentation.spotify.SpotifyLinks
 import com.lostf1sh.pixelplayeross.presentation.components.SmartImageListTargetSize
 import com.lostf1sh.pixelplayeross.presentation.components.SongInfoBottomSheet
 import com.lostf1sh.pixelplayeross.presentation.components.albumTitleMarquee
@@ -88,7 +94,6 @@ import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.sharedPlayerViewModel
 import com.lostf1sh.pixelplayeross.ui.theme.LocalPixelPlayerDarkTheme
 import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -98,7 +103,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.systemBars
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -167,6 +171,12 @@ private data class SearchUiSlice(
     val searchResults: ImmutableList<SearchResultItem> = persistentListOf()
 )
 
+private enum class SearchResultsContentState {
+    EMPTY,
+    SEARCHING_SPOTIFY,
+    RESULTS
+}
+
 private const val MAX_ALBUM_MULTI_SELECTION = 6
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -178,7 +188,7 @@ fun SearchScreen(
     playlistViewModel: PlaylistViewModel = hiltViewModel(),
     navController: NavHostController,
     onSearchBarActiveChange: (Boolean) -> Unit = {},
-    cloudDownloadsViewModel: CloudDownloadsViewModel = hiltViewModel()
+    cloudDownloadsViewModel: CloudDownloadsViewModel = hiltViewModel(),
 ) {
     val searchScreenEnteredAt = remember { android.os.SystemClock.elapsedRealtime() }
     var searchQuery by rememberSaveable { mutableStateOf(playerViewModel.searchQuery) }
@@ -306,6 +316,7 @@ fun SearchScreen(
         playerViewModel.performSearch(searchQuery)
     }
     val searchResults = searchUiState.searchResults
+    val isSearchingSpotify by playerViewModel.isSearchingSpotify.collectAsStateWithLifecycle()
     val handleSongMoreOptionsClick: (Song) -> Unit = { song ->
         playerViewModel.selectSongForInfo(song)
         showSongInfoBottomSheet = true
@@ -602,18 +613,30 @@ fun SearchScreen(
                             )
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
+                            val resultsContentState = when {
+                                searchResults.isNotEmpty() -> SearchResultsContentState.RESULTS
+                                isSearchingSpotify -> SearchResultsContentState.SEARCHING_SPOTIFY
+                                else -> SearchResultsContentState.EMPTY
+                            }
                             Crossfade(
-                                targetState = searchResults.isEmpty(),
+                                targetState = resultsContentState,
                                 animationSpec = tween(durationMillis = 190),
                                 label = "search_results_fade"
-                            ) { isEmpty ->
-                                if (isEmpty) {
-                                    EmptySearchResults(
+                            ) { contentState ->
+                                when (contentState) {
+                                    SearchResultsContentState.EMPTY -> EmptySearchResults(
                                         searchQuery = searchQuery,
                                         colorScheme = colorScheme
                                     )
-                                } else {
-                                    SearchResultsList(
+
+                                    SearchResultsContentState.SEARCHING_SPOTIFY -> Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularWavyProgressIndicator(modifier = Modifier.size(48.dp))
+                                    }
+
+                                    SearchResultsContentState.RESULTS -> SearchResultsList(
                                         results = searchResults,
                                         searchQuery = searchQuery,
                                         selectedFilter = currentFilter,
@@ -655,7 +678,8 @@ fun SearchScreen(
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             playlistSelectionState.toggleSelection(playlist)
                                         },
-                                        onPlaylistSelectionToggle = playlistSelectionState::toggleSelection
+                                        onPlaylistSelectionToggle = playlistSelectionState::toggleSelection,
+                                        isSearchingSpotify = isSearchingSpotify
                                     )
                                 }
                             }
@@ -725,7 +749,7 @@ fun SearchScreen(
                 onDeleteFromDevice = playerViewModel::deleteFromDevice,
                 onNavigateToAlbum = {
                     navController.navigateSafelyReplacing(
-                        route = Screen.AlbumDetail.createRoute(currentSong.albumId),
+                        route = Screen.AlbumDetail.routeFor(currentSong),
                         patternToPop = Screen.AlbumDetail.route
                     )
                     showSongInfoBottomSheet = false
@@ -1130,7 +1154,37 @@ fun EmptySearchResults(searchQuery: String, colorScheme: ColorScheme) {
 }
 
 
+private data class SearchResultsSection(
+    val key: String,
+    val headerKey: String,
+    val titleRes: Int,
+    val items: List<SearchResultItem>
+)
+
+private fun searchResultItemKey(item: SearchResultItem, index: Int): String = when (item) {
+    is SearchResultItem.SongItem ->
+        if (item.song.isSpotifyTrack()) "spotify_song_${item.song.id}" else "song_${item.song.id}"
+    is SearchResultItem.AlbumItem -> "album_${item.album.id}"
+    is SearchResultItem.ArtistItem -> "artist_${item.artist.id}"
+    is SearchResultItem.PlaylistItem -> "playlist_${item.playlist.id}_$index"
+    is SearchResultItem.SpotifyAlbumItem -> "spotify_album_${item.album.id}"
+    is SearchResultItem.SpotifyArtistItem -> "spotify_artist_${item.artist.id}"
+    is SearchResultItem.SpotifyPlaylistItem -> "spotify_playlist_${item.playlist.id}_$index"
+}
+
+private fun searchResultItemContentType(item: SearchResultItem): String = when (item) {
+    is SearchResultItem.SongItem ->
+        if (item.song.isSpotifyTrack()) "search_spotify_song" else "search_song"
+    is SearchResultItem.AlbumItem -> "search_album"
+    is SearchResultItem.ArtistItem -> "search_artist"
+    is SearchResultItem.PlaylistItem -> "search_playlist"
+    is SearchResultItem.SpotifyAlbumItem -> "search_spotify_album"
+    is SearchResultItem.SpotifyArtistItem -> "search_spotify_artist"
+    is SearchResultItem.SpotifyPlaylistItem -> "search_spotify_playlist"
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SearchResultsList(
     results: ImmutableList<SearchResultItem>,
@@ -1158,7 +1212,8 @@ fun SearchResultsList(
     selectedPlaylistIds: Set<String> = emptySet(),
     getPlaylistSelectionIndex: (String) -> Int? = { null },
     onPlaylistLongPress: (Playlist) -> Unit = {},
-    onPlaylistSelectionToggle: (Playlist) -> Unit = {}
+    onPlaylistSelectionToggle: (Playlist) -> Unit = {},
+    isSearchingSpotify: Boolean = false
 ) {
     val localDensity = LocalDensity.current
     val playerStableState by playerViewModel.stablePlayerState.collectAsStateWithLifecycle()
@@ -1175,15 +1230,61 @@ fun SearchResultsList(
         return
     }
 
-    val groupedResults = remember(results) {
-        results.groupBy { item ->
-            when (item) {
-                is SearchResultItem.SongItem -> SearchFilterType.SONGS
-                is SearchResultItem.AlbumItem -> SearchFilterType.ALBUMS
-                is SearchResultItem.ArtistItem -> SearchFilterType.ARTISTS
-                is SearchResultItem.PlaylistItem -> SearchFilterType.PLAYLISTS
-            }
-        }
+    // Spotify tracks travel as ordinary songs, so the split between the two Songs sections is
+    // by the song's source rather than by the item type.
+    val sections = remember(results) {
+        val allSongs = results.filterIsInstance<SearchResultItem.SongItem>()
+        val sections = listOf(
+            SearchResultsSection(
+                key = "local_songs",
+                headerKey = "header_${SearchFilterType.SONGS.name}",
+                titleRes = R.string.library_tab_songs,
+                items = allSongs.filterNot { it.song.isSpotifyTrack() }
+            ),
+            SearchResultsSection(
+                key = "spotify_songs",
+                headerKey = "header_spotify_songs",
+                titleRes = R.string.search_section_spotify_songs,
+                items = allSongs.filter { it.song.isSpotifyTrack() }
+            ),
+            SearchResultsSection(
+                key = "local_albums",
+                headerKey = "header_${SearchFilterType.ALBUMS.name}",
+                titleRes = R.string.library_tab_albums,
+                items = results.filterIsInstance<SearchResultItem.AlbumItem>()
+            ),
+            SearchResultsSection(
+                key = "spotify_albums",
+                headerKey = "header_spotify_albums",
+                titleRes = R.string.search_section_spotify_albums,
+                items = results.filterIsInstance<SearchResultItem.SpotifyAlbumItem>()
+            ),
+            SearchResultsSection(
+                key = "local_artists",
+                headerKey = "header_${SearchFilterType.ARTISTS.name}",
+                titleRes = R.string.library_tab_artists,
+                items = results.filterIsInstance<SearchResultItem.ArtistItem>()
+            ),
+            SearchResultsSection(
+                key = "spotify_artists",
+                headerKey = "header_spotify_artists",
+                titleRes = R.string.search_section_spotify_artists,
+                items = results.filterIsInstance<SearchResultItem.SpotifyArtistItem>()
+            ),
+            SearchResultsSection(
+                key = "local_playlists",
+                headerKey = "header_${SearchFilterType.PLAYLISTS.name}",
+                titleRes = R.string.library_tab_playlists,
+                items = results.filterIsInstance<SearchResultItem.PlaylistItem>()
+            ),
+            SearchResultsSection(
+                key = "spotify_playlists",
+                headerKey = "header_spotify_playlists",
+                titleRes = R.string.search_section_spotify_playlists,
+                items = results.filterIsInstance<SearchResultItem.SpotifyPlaylistItem>()
+            )
+        )
+        sections.filter { it.items.isNotEmpty() }
     }
     // Another filter, or results with another set of sections, get a fresh scroll state and open
     // at the top. The old state would keep the previous first visible item in place: going from
@@ -1191,18 +1292,14 @@ fun SearchResultsList(
     // on its own because both filters can return the same sections, such as Songs and All for a
     // query that only matches song titles. The sections stay keyed too: the filter changes before
     // the query re-run with it delivers its results, and those can add sections above the old ones.
-    val sectionTypes = remember(groupedResults) { groupedResults.keys }
-    val listState = rememberSaveable(selectedFilter, sectionTypes, saver = LazyListState.Saver) {
+    val sectionKeys = remember(sections) { sections.map { it.key } }
+    val listState = rememberSaveable(selectedFilter, sectionKeys, saver = LazyListState.Saver) {
         LazyListState()
     }
-    val songResultsQueue = remember(groupedResults) {
-        buildList {
-            groupedResults[SearchFilterType.SONGS]
-                ?.forEach { item ->
-                    val song = (item as? SearchResultItem.SongItem)?.song ?: return@forEach
-                    add(song)
-                }
-        }
+    val songResultsQueue = remember(sections) {
+        sections.flatMap { section -> section.items }
+            .filterIsInstance<SearchResultItem.SongItem>()
+            .map { it.song }
     }
     val searchQueueName = remember(searchQuery) {
         searchQuery.trim()
@@ -1222,27 +1319,17 @@ fun SearchResultsList(
         }
     }
 
-    val sectionOrder = listOf(
-        SearchFilterType.SONGS,
-        SearchFilterType.ALBUMS,
-        SearchFilterType.ARTISTS,
-        SearchFilterType.PLAYLISTS
-    )
-
     val imePadding = WindowInsets.ime.getBottom(localDensity).dp
     val systemBarPaddingBottom = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() + 94.dp
 
     val dragSelectState = rememberDragToSelectState<Song>()
     // Section headers, albums, artists and playlists share the list with the songs but are not
     // selectable, so each list index maps to its song, if any.
-    val dragSelectRows = remember(groupedResults) {
+    val dragSelectRows = remember(sections) {
         buildList<Song?> {
-            sectionOrder.forEach { filterType ->
-                val itemsForSection = groupedResults[filterType].orEmpty()
-                if (itemsForSection.isNotEmpty()) {
-                    add(null)
-                    itemsForSection.forEach { add((it as? SearchResultItem.SongItem)?.song) }
-                }
+            sections.forEach { section ->
+                add(null)
+                section.items.forEach { add((it as? SearchResultItem.SongItem)?.song) }
             }
         }
     }
@@ -1280,203 +1367,241 @@ fun SearchResultsList(
             bottom = if (imePadding <= 8.dp) (MiniPlayerHeight + systemBarPaddingBottom) else imePadding
         )
     ) {
-        sectionOrder.forEach { filterType ->
-            val itemsForSection = groupedResults[filterType] ?: emptyList()
+        sections.forEach { section ->
+            item(key = section.headerKey) {
+                SearchResultSectionHeader(title = stringResource(section.titleRes))
+            }
 
-            if (itemsForSection.isNotEmpty()) {
-                item(key = "header_${filterType.name}") {
-                    SearchResultSectionHeader(title = stringResource(searchFilterLabelRes(filterType)))
+            items(
+                count = section.items.size,
+                key = { index -> searchResultItemKey(section.items[index], index) },
+                contentType = { index -> searchResultItemContentType(section.items[index]) }
+            ) { index ->
+                val item = section.items[index]
+                Box(modifier = Modifier.padding(bottom = 12.dp)) {
+                    when (item) {
+                        is SearchResultItem.SongItem -> {
+                            EnhancedSongListItem(
+                                song = item.song,
+                                isPlaying = isPlaying,
+                                isCurrentSong = currentPlayingSongId == item.song.id,
+                                onMoreOptionsClick = onSongMoreOptionsClick,
+                                onClick = { onSongResultClick(item.song) },
+                                isSelected = item.song.id in selectedSongIds,
+                                selectionIndex = getSongSelectionIndex(item.song.id),
+                                isSelectionMode = isSongSelectionMode,
+                                onLongPress = {
+                                    onSongLongPress(item.song)
+                                    dragSelectState.onItemLongPressed(item.song)
+                                }
+                            )
+                        }
+
+                        is SearchResultItem.AlbumItem -> {
+                            val onPlayClick = remember(item.album, playerViewModel, onItemSelected) {
+                                {
+                                    Timber.tag("SearchScreen")
+                                        .d("Album clicked: ${item.album.title}")
+                                    playerViewModel.playAlbum(item.album)
+                                    onItemSelected()
+                                }
+                            }
+                            val onOpenClick = remember(
+                                item.album,
+                                playerViewModel, onItemSelected
+                            ) {
+                                {
+                                    navController.navigateSafelyReplacing(
+                                        route = Screen.AlbumDetail.createRoute(item.album.id),
+                                        patternToPop = Screen.AlbumDetail.route
+                                    )
+                                    onItemSelected()
+                                }
+                            }
+                            SearchResultAlbumItem(
+                                album = item.album,
+                                onPlayClick = onPlayClick,
+                                onOpenClick = onOpenClick,
+                                isSelected = item.album.id in selectedAlbumIds,
+                                selectionIndex = getAlbumSelectionIndex(item.album.id),
+                                isSelectionMode = isAlbumSelectionMode,
+                                onLongPress = { onAlbumLongPress(item.album) },
+                                onSelectionToggle = { onAlbumSelectionToggle(item.album) }
+                            )
+                        }
+
+                        is SearchResultItem.ArtistItem -> {
+                            val onPlayClick = remember(item.artist, playerViewModel, onItemSelected) {
+                                {
+                                    Timber.tag("SearchScreen")
+                                        .d("Artist clicked: ${item.artist.name}")
+                                    playerViewModel.playArtist(item.artist)
+                                    onItemSelected()
+                                }
+                            }
+                            val onOpenClick = remember(
+                                item.artist,
+                                playerViewModel, onItemSelected
+                            ) {
+                                {
+                                    navController.navigateSafelyReplacing(
+                                        route = Screen.ArtistDetail.createRoute(item.artist.id),
+                                        patternToPop = Screen.ArtistDetail.route
+                                    )
+                                    onItemSelected()
+                                }
+                            }
+                            SearchResultArtistItem(
+                                artist = item.artist,
+                                onPlayClick = onPlayClick,
+                                onOpenClick = onOpenClick
+                            )
+                        }
+
+                        is SearchResultItem.PlaylistItem -> {
+                            val playlistSongs by remember(item.playlist.songIds, playerViewModel) {
+                                playerViewModel.observeSongs(item.playlist.songIds)
+                                    .map { it.toImmutableList() }
+                            }.collectAsStateWithLifecycle(initialValue = persistentListOf())
+                            val coroutineScope = rememberCoroutineScope()
+                            val onPlayClick: () -> Unit = {
+                                coroutineScope.launch {
+                                    val songs = playerViewModel.getSongs(item.playlist.songIds)
+                                    if (songs.isNotEmpty()) {
+                                        playerViewModel.playSongs(
+                                            songs,
+                                            songs.first(),
+                                            item.playlist.name
+                                        )
+                                        if (playerStableState.isShuffleEnabled) playerViewModel.toggleShuffle()
+                                    } else {
+                                        playerViewModel.sendToast("Empty playlist")
+                                    }
+                                    onItemSelected()
+                                }
+                            }
+                            val onOpenClick = remember(
+                                item.playlist,
+                                playerViewModel, onItemSelected
+                            ) {
+                                {
+                                    navController.navigateSafely(Screen.PlaylistDetail.createRoute(item.playlist.id))
+                                    onItemSelected()
+                                }
+                            }
+                            SearchResultPlaylistItem(
+                                playlist = item.playlist,
+                                playlistSongs = playlistSongs,
+                                onPlayClick = onPlayClick,
+                                onOpenClick = onOpenClick,
+                                isSelected = item.playlist.id in selectedPlaylistIds,
+                                selectionIndex = getPlaylistSelectionIndex(item.playlist.id),
+                                isSelectionMode = isPlaylistSelectionMode,
+                                onLongPress = { onPlaylistLongPress(item.playlist) },
+                                onSelectionToggle = { onPlaylistSelectionToggle(item.playlist) }
+                            )
+                        }
+
+                        is SearchResultItem.SpotifyAlbumItem -> {
+                            SearchResultSpotifyAlbumItem(
+                                album = item.album,
+                                onOpenClick = {
+                                    navController.navigateSafelyReplacing(
+                                        route = Screen.AlbumDetail.createSpotifyRoute(item.album.id),
+                                        patternToPop = Screen.AlbumDetail.route
+                                    )
+                                    onItemSelected()
+                                },
+                                onPlayClick = { playerViewModel.playSpotifyContext(item.album.uri) }
+                            )
+                        }
+
+                        is SearchResultItem.SpotifyArtistItem -> {
+                            SearchResultSpotifyArtistItem(
+                                artist = item.artist,
+                                onOpenClick = {
+                                    navController.navigateSafely(Screen.SpotifyArtist.createRoute(item.artist.id))
+                                    onItemSelected()
+                                },
+                                onPlayClick = { playerViewModel.playSpotifyContext(item.artist.uri) }
+                            )
+                        }
+
+                        is SearchResultItem.SpotifyPlaylistItem -> {
+                            // Spotify lists a playlist's songs only for its owner, so a playlist
+                            // found by searching has nothing to open: a tap plays it.
+                            val playPlaylist = {
+                                playerViewModel.playSpotifyContext(SpotifyLinks.playlistUri(item.playlist.id))
+                            }
+                            SearchResultSpotifyPlaylistItem(
+                                playlist = item.playlist,
+                                onOpenClick = playPlaylist,
+                                onPlayClick = playPlaylist
+                            )
+                        }
+                    }
                 }
+            }
+        }
 
-                items(
-                    count = itemsForSection.size,
-                    key = { index ->
-                        val item = itemsForSection[index]
-                        when (item) {
-                            is SearchResultItem.SongItem -> "song_${item.song.id}"
-                            is SearchResultItem.AlbumItem -> "album_${item.album.id}"
-                            is SearchResultItem.ArtistItem -> "artist_${item.artist.id}"
-                            is SearchResultItem.PlaylistItem -> "playlist_${item.playlist.id}_${index}"
-                        }
-                    },
-                    contentType = { index ->
-                        when (itemsForSection[index]) {
-                            is SearchResultItem.SongItem -> "search_song"
-                            is SearchResultItem.AlbumItem -> "search_album"
-                            is SearchResultItem.ArtistItem -> "search_artist"
-                            is SearchResultItem.PlaylistItem -> "search_playlist"
-                        }
-                    }
-                ) { index ->
-                    val item = itemsForSection[index]
-                    Box(modifier = Modifier.padding(bottom = 12.dp)) {
-                        when (item) {
-                            is SearchResultItem.SongItem -> {
-                                EnhancedSongListItem(
-                                    song = item.song,
-                                    isPlaying = isPlaying,
-                                    isCurrentSong = currentPlayingSongId == item.song.id,
-                                    onMoreOptionsClick = onSongMoreOptionsClick,
-                                    onClick = { onSongResultClick(item.song) },
-                                    isSelected = item.song.id in selectedSongIds,
-                                    selectionIndex = getSongSelectionIndex(item.song.id),
-                                    isSelectionMode = isSongSelectionMode,
-                                    onLongPress = {
-                                        onSongLongPress(item.song)
-                                        dragSelectState.onItemLongPressed(item.song)
-                                    }
-                                )
-                            }
-
-                            is SearchResultItem.AlbumItem -> {
-                                val onPlayClick = remember(item.album, playerViewModel, onItemSelected) {
-                                    {
-                                        Timber.tag("SearchScreen")
-                                            .d("Album clicked: ${item.album.title}")
-                                        playerViewModel.playAlbum(item.album)
-                                        onItemSelected()
-                                    }
-                                }
-                                val onOpenClick = remember(
-                                    item.album,
-                                    playerViewModel, onItemSelected
-                                ) {
-                                    {
-                                        navController.navigateSafelyReplacing(
-                                            route = Screen.AlbumDetail.createRoute(item.album.id),
-                                            patternToPop = Screen.AlbumDetail.route
-                                        )
-                                        onItemSelected()
-                                    }
-                                }
-                                SearchResultAlbumItem(
-                                    album = item.album,
-                                    onPlayClick = onPlayClick,
-                                    onOpenClick = onOpenClick,
-                                    isSelected = item.album.id in selectedAlbumIds,
-                                    selectionIndex = getAlbumSelectionIndex(item.album.id),
-                                    isSelectionMode = isAlbumSelectionMode,
-                                    onLongPress = { onAlbumLongPress(item.album) },
-                                    onSelectionToggle = { onAlbumSelectionToggle(item.album) }
-                                )
-                            }
-
-                            is SearchResultItem.ArtistItem -> {
-                                val onPlayClick = remember(item.artist, playerViewModel, onItemSelected) {
-                                    {
-                                        Timber.tag("SearchScreen")
-                                            .d("Artist clicked: ${item.artist.name}")
-                                        playerViewModel.playArtist(item.artist)
-                                        onItemSelected()
-                                    }
-                                }
-                                val onOpenClick = remember(
-                                    item.artist,
-                                    playerViewModel, onItemSelected
-                                ) {
-                                    {
-                                        navController.navigateSafelyReplacing(
-                                            route = Screen.ArtistDetail.createRoute(item.artist.id),
-                                            patternToPop = Screen.ArtistDetail.route
-                                        )
-                                        onItemSelected()
-                                    }
-                                }
-                                SearchResultArtistItem(
-                                    artist = item.artist,
-                                    onPlayClick = onPlayClick,
-                                    onOpenClick = onOpenClick
-                                )
-                            }
-
-                            is SearchResultItem.PlaylistItem -> {
-                                val playlistSongs by remember(item.playlist.songIds, playerViewModel) {
-                                    playerViewModel.observeSongs(item.playlist.songIds)
-                                        .map { it.toImmutableList() }
-                                }.collectAsStateWithLifecycle(initialValue = persistentListOf())
-                                val coroutineScope = rememberCoroutineScope()
-                                val onPlayClick: () -> Unit = {
-                                    coroutineScope.launch {
-                                        val songs = playerViewModel.getSongs(item.playlist.songIds)
-                                        if (songs.isNotEmpty()) {
-                                            playerViewModel.playSongs(
-                                                songs,
-                                                songs.first(),
-                                                item.playlist.name
-                                            )
-                                            if (playerStableState.isShuffleEnabled) playerViewModel.toggleShuffle()
-                                        } else {
-                                            playerViewModel.sendToast("Empty playlist")
-                                        }
-                                        onItemSelected()
-                                    }
-                                }
-                                val onOpenClick = remember(
-                                    item.playlist,
-                                    playerViewModel, onItemSelected
-                                ) {
-                                    {
-                                        navController.navigateSafely(Screen.PlaylistDetail.createRoute(item.playlist.id))
-                                        onItemSelected()
-                                    }
-                                }
-                                SearchResultPlaylistItem(
-                                    playlist = item.playlist,
-                                    playlistSongs = playlistSongs,
-                                    onPlayClick = onPlayClick,
-                                    onOpenClick = onOpenClick,
-                                    isSelected = item.playlist.id in selectedPlaylistIds,
-                                    selectionIndex = getPlaylistSelectionIndex(item.playlist.id),
-                                    isSelectionMode = isPlaylistSelectionMode,
-                                    onLongPress = { onPlaylistLongPress(item.playlist) },
-                                    onSelectionToggle = { onPlaylistSelectionToggle(item.playlist) }
-                                )
-                            }
-                        }
-                    }
+        if (isSearchingSpotify) {
+            item(key = "spotify_search_loading") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularWavyProgressIndicator(modifier = Modifier.size(28.dp))
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchResultAlbumItem(
-    album: Album,
+private fun rememberSearchResultItemShape(): Shape = remember {
+    AbsoluteSmoothCornerShape(
+        cornerRadiusTL = 26.dp,
+        smoothnessAsPercentTR = 60,
+        cornerRadiusTR = 26.dp,
+        smoothnessAsPercentBR = 60,
+        cornerRadiusBR = 26.dp,
+        smoothnessAsPercentBL = 60,
+        cornerRadiusBL = 26.dp,
+        smoothnessAsPercentTL = 60
+    )
+}
+
+@Composable
+private fun SearchResultRowCard(
+    shape: Shape,
     onOpenClick: () -> Unit,
     onPlayClick: () -> Unit,
+    playContainerColor: Color,
+    playContentColor: Color,
+    playContentDescription: String,
+    leading: @Composable () -> Unit,
+    title: @Composable () -> Unit,
+    subtitle: @Composable () -> Unit,
     isSelected: Boolean = false,
     selectionIndex: Int? = null,
     isSelectionMode: Boolean = false,
     onLongPress: () -> Unit = {},
     onSelectionToggle: () -> Unit = {}
 ) {
-    val itemShape = remember {
-        AbsoluteSmoothCornerShape(
-            cornerRadiusTL = 26.dp,
-            smoothnessAsPercentTR = 60,
-            cornerRadiusTR = 26.dp,
-            smoothnessAsPercentBR = 60,
-            cornerRadiusBR = 26.dp,
-            smoothnessAsPercentBL = 60,
-            cornerRadiusBL = 26.dp,
-            smoothnessAsPercentTL = 60
-        )
-    }
-
     val selectionScale by animateSelectionScale(isSelected)
     val selectionBorderWidth by animateSelectionBorderWidth(isSelected)
 
     Card(
-        shape = itemShape,
+        shape = shape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
         modifier = Modifier
             .fillMaxWidth()
             .searchResultSelection(
-                shape = itemShape,
+                shape = shape,
                 scale = selectionScale,
                 borderWidth = selectionBorderWidth,
                 borderColor = MaterialTheme.colorScheme.primary,
@@ -1494,45 +1619,29 @@ fun SearchResultAlbumItem(
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SmartImage(
-                    model = album.albumArtUriString,
-                    contentDescription = stringResource(R.string.cd_album_art_of, album.title),
-                    targetSize = SmartImageListTargetSize,
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(itemShape)
-                )
+                leading()
                 Spacer(Modifier.width(12.dp))
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text(
-                        text = album.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.albumTitleMarquee(),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = album.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    title()
+                    subtitle()
                 }
                 FilledIconButton(
                     onClick = onPlayClick,
                     modifier = Modifier.size(40.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
-                        contentColor = MaterialTheme.colorScheme.onSecondary
+                        containerColor = playContainerColor,
+                        contentColor = playContentColor
                     )
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.cd_play_album), modifier = Modifier.size(24.dp))
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = playContentDescription,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
             if (isSelectionMode && isSelected) {
@@ -1545,40 +1654,79 @@ fun SearchResultAlbumItem(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchResultAlbumItem(
+    album: Album,
+    onOpenClick: () -> Unit,
+    onPlayClick: () -> Unit,
+    isSelected: Boolean = false,
+    selectionIndex: Int? = null,
+    isSelectionMode: Boolean = false,
+    onLongPress: () -> Unit = {},
+    onSelectionToggle: () -> Unit = {}
+) {
+    val itemShape = rememberSearchResultItemShape()
+
+    SearchResultRowCard(
+        shape = itemShape,
+        onOpenClick = onOpenClick,
+        onPlayClick = onPlayClick,
+        playContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
+        playContentColor = MaterialTheme.colorScheme.onSecondary,
+        playContentDescription = stringResource(R.string.cd_play_album),
+        isSelected = isSelected,
+        selectionIndex = selectionIndex,
+        isSelectionMode = isSelectionMode,
+        onLongPress = onLongPress,
+        onSelectionToggle = onSelectionToggle,
+        leading = {
+            SmartImage(
+                model = album.albumArtUriString,
+                contentDescription = stringResource(R.string.cd_album_art_of, album.title),
+                targetSize = SmartImageListTargetSize,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(itemShape)
+            )
+        },
+        title = {
+            Text(
+                text = album.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.albumTitleMarquee(),
+                maxLines = 1,
+                softWrap = false
+            )
+        },
+        subtitle = {
+            Text(
+                text = album.artist,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    )
+}
+
 @Composable
 fun SearchResultArtistItem(
     artist: Artist,
     onOpenClick: () -> Unit,
     onPlayClick: () -> Unit
 ) {
-    val itemShape = remember {
-        AbsoluteSmoothCornerShape(
-            cornerRadiusTL = 26.dp,
-            smoothnessAsPercentTR = 60,
-            cornerRadiusTR = 26.dp,
-            smoothnessAsPercentBR = 60,
-            cornerRadiusBR = 26.dp,
-            smoothnessAsPercentBL = 60,
-            cornerRadiusBL = 26.dp,
-            smoothnessAsPercentTL = 60
-        )
-    }
+    val itemShape = rememberSearchResultItemShape()
 
-    Card(
-        onClick = onOpenClick,
+    SearchResultRowCard(
         shape = itemShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        onOpenClick = onOpenClick,
+        onPlayClick = onPlayClick,
+        playContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
+        playContentColor = MaterialTheme.colorScheme.onTertiary,
+        playContentDescription = stringResource(R.string.cd_play_artist),
+        leading = {
             if (!artist.effectiveImageUrl.isNullOrBlank()) {
                 SmartImage(
                     model = artist.effectiveImageUrl,
@@ -1599,37 +1747,26 @@ fun SearchResultArtistItem(
                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                 )
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = artist.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = formatSongCount(artist.songCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            FilledIconButton(
-                onClick = onPlayClick,
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
-                    contentColor = MaterialTheme.colorScheme.onTertiary
-                )
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.cd_play_artist), modifier = Modifier.size(24.dp))
-            }
+        },
+        title = {
+            Text(
+                text = artist.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        subtitle = {
+            Text(
+                text = formatSongCount(artist.songCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-    }
+    )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchResultPlaylistItem(
     playlist: Playlist,
@@ -1642,88 +1779,199 @@ fun SearchResultPlaylistItem(
     onLongPress: () -> Unit = {},
     onSelectionToggle: () -> Unit = {}
 ) {
-    val itemShape = remember {
-        AbsoluteSmoothCornerShape(
-            cornerRadiusTL = 26.dp,
-            smoothnessAsPercentTR = 60,
-            cornerRadiusTR = 26.dp,
-            smoothnessAsPercentBR = 60,
-            cornerRadiusBR = 26.dp,
-            smoothnessAsPercentBL = 60,
-            cornerRadiusBL = 26.dp,
-            smoothnessAsPercentTL = 60
-        )
-    }
+    val itemShape = rememberSearchResultItemShape()
 
-    val selectionScale by animateSelectionScale(isSelected)
-    val selectionBorderWidth by animateSelectionBorderWidth(isSelected)
-
-    Card(
+    SearchResultRowCard(
         shape = itemShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .searchResultSelection(
-                shape = itemShape,
-                scale = selectionScale,
-                borderWidth = selectionBorderWidth,
-                borderColor = MaterialTheme.colorScheme.primary,
-                isSelected = isSelected,
-                isSelectionMode = isSelectionMode,
-                onClick = onOpenClick,
-                onLongPress = onLongPress,
-                onSelectionToggle = onSelectionToggle
+        onOpenClick = onOpenClick,
+        onPlayClick = onPlayClick,
+        playContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+        playContentColor = MaterialTheme.colorScheme.onPrimary,
+        playContentDescription = stringResource(R.string.cd_play_playlist),
+        isSelected = isSelected,
+        selectionIndex = selectionIndex,
+        isSelectionMode = isSelectionMode,
+        onLongPress = onLongPress,
+        onSelectionToggle = onSelectionToggle,
+        leading = {
+            PlaylistCover(
+                playlist = playlist,
+                playlistSongs = playlistSongs,
+                size = 56.dp
             )
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PlaylistCover(
-                    playlist = playlist,
-                    playlistSongs = playlistSongs,
-                    size = 56.dp
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = playlist.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = formatSongCount(playlist.songIds.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                FilledIconButton(
-                    onClick = onPlayClick,
-                    modifier = Modifier.size(40.dp),
-                    shape = CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.cd_play_playlist), modifier = Modifier.size(24.dp))
-                }
-            }
-            if (isSelectionMode && isSelected) {
-                SearchSelectionBadge(
-                    selectionIndex = selectionIndex,
-                    modifier = Modifier.align(Alignment.TopEnd)
-                )
-            }
+        },
+        title = {
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        subtitle = {
+            Text(
+                text = formatSongCount(playlist.songIds.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+    )
+}
+
+@Composable
+fun SearchResultSpotifyAlbumItem(
+    album: SpotifyAlbum,
+    onOpenClick: () -> Unit,
+    onPlayClick: () -> Unit
+) {
+    val itemShape = rememberSearchResultItemShape()
+
+    SearchResultRowCard(
+        shape = itemShape,
+        onOpenClick = onOpenClick,
+        onPlayClick = onPlayClick,
+        playContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
+        playContentColor = MaterialTheme.colorScheme.onSecondary,
+        playContentDescription = stringResource(R.string.cd_play_album),
+        leading = {
+            SmartImage(
+                model = album.imageUrl,
+                contentDescription = stringResource(R.string.cd_album_art_of, album.name),
+                targetSize = SmartImageListTargetSize,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(itemShape)
+            )
+        },
+        title = {
+            Text(
+                text = album.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.albumTitleMarquee(),
+                maxLines = 1,
+                softWrap = false
+            )
+        },
+        subtitle = {
+            Text(
+                text = album.artist,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    )
+}
+
+@Composable
+fun SearchResultSpotifyArtistItem(
+    artist: SpotifyArtist,
+    onOpenClick: () -> Unit,
+    onPlayClick: () -> Unit
+) {
+    val itemShape = rememberSearchResultItemShape()
+    val genres = artist.genres.joinToString(", ")
+    val subtitle = if (genres.isBlank()) {
+        stringResource(R.string.search_spotify_artist_no_genres)
+    } else {
+        genres
     }
+
+    SearchResultRowCard(
+        shape = itemShape,
+        onOpenClick = onOpenClick,
+        onPlayClick = onPlayClick,
+        playContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
+        playContentColor = MaterialTheme.colorScheme.onTertiary,
+        playContentDescription = stringResource(R.string.cd_play_artist),
+        leading = {
+            if (!artist.imageUrl.isNullOrBlank()) {
+                SmartImage(
+                    model = artist.imageUrl,
+                    contentDescription = stringResource(R.string.cd_artist_format, artist.name),
+                    targetSize = SmartImageListTargetSize,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(ShapeCache.expressiveAvatar)
+                )
+            } else {
+                Icon(
+                    painter = painterResource(id = R.drawable.rounded_artist_24),
+                    contentDescription = stringResource(R.string.cd_artist_icon),
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(MaterialTheme.colorScheme.tertiaryContainer, ShapeCache.expressiveAvatar)
+                        .padding(12.dp),
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+        },
+        title = {
+            Text(
+                text = artist.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        subtitle = {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    )
+}
+
+@Composable
+fun SearchResultSpotifyPlaylistItem(
+    playlist: SpotifyPlaylist,
+    onOpenClick: () -> Unit,
+    onPlayClick: () -> Unit
+) {
+    val itemShape = rememberSearchResultItemShape()
+
+    SearchResultRowCard(
+        shape = itemShape,
+        onOpenClick = onOpenClick,
+        onPlayClick = onPlayClick,
+        playContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+        playContentColor = MaterialTheme.colorScheme.onPrimary,
+        playContentDescription = stringResource(R.string.cd_play_playlist),
+        leading = {
+            SmartImage(
+                model = playlist.imageUrl,
+                contentDescription = null,
+                targetSize = SmartImageListTargetSize,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            )
+        },
+        title = {
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        subtitle = {
+            Text(
+                text = formatSongCount(playlist.trackCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    )
 }
 
 @Composable

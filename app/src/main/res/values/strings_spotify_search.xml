@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="search_section_spotify_songs">Spotify songs</string>
+    <string name="search_section_spotify_albums">Spotify albums</string>
+    <string name="search_section_spotify_artists">Spotify artists</string>
+    <string name="search_section_spotify_playlists">Spotify playlists</string>
+    <string name="search_spotify_artist_no_genres">Artist on Spotify</string>
+</resources>

@@ -14,6 +14,8 @@ import com.lostf1sh.pixelplayeross.data.model.Song
 import com.lostf1sh.pixelplayeross.data.preferences.UserPreferencesRepository
 import com.lostf1sh.pixelplayeross.data.repository.MusicRepository
 import com.lostf1sh.pixelplayeross.data.service.SleepTimerSession
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -110,10 +112,14 @@ class SharedStateHolderHandoverTest {
         private val musicRepository = mockk<MusicRepository>(relaxed = true) {
             every { searchAll(any(), any()) } returns flowOf(emptyList())
         }
+        private val spotifyCatalog = mockk<SpotifyCatalog>(relaxed = true)
+        private val spotifyRepository = mockk<SpotifyRepository>(relaxed = true) {
+            every { isLoggedIn } returns false
+        }
 
         @Test
         fun `current owner clearing moves search to the surviving owner`() = runTest {
-            val holder = SearchStateHolder(musicRepository)
+            val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository)
             val mainActivityOwner = ownerScope()
             val externalPlayerOwner = ownerScope()
             holder.initialize(mainActivityOwner)
@@ -134,7 +140,7 @@ class SharedStateHolderHandoverTest {
 
         @Test
         fun `stale owner clearing keeps search on the current owner`() = runTest {
-            val holder = SearchStateHolder(musicRepository)
+            val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository)
             val mainActivityOwner = ownerScope()
             val externalPlayerOwner = ownerScope()
             holder.initialize(mainActivityOwner)
@@ -154,7 +160,7 @@ class SharedStateHolderHandoverTest {
         fun `current owner clearing resumes the current search for the surviving owner`() = runTest {
             val matches = MutableStateFlow<List<SearchResultItem>>(emptyList())
             every { musicRepository.searchAll("indian summer", any()) } returns matches
-            val holder = SearchStateHolder(musicRepository)
+            val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository)
             val mainActivityOwner = ownerScope()
             val externalPlayerOwner = ownerScope()
             holder.initialize(mainActivityOwner)

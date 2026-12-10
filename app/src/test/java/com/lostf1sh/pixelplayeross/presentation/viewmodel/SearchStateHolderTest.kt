@@ -6,6 +6,16 @@ import com.lostf1sh.pixelplayeross.data.model.SearchFilterType
 import com.lostf1sh.pixelplayeross.data.model.SearchResultItem
 import com.lostf1sh.pixelplayeross.data.model.Song
 import com.lostf1sh.pixelplayeross.data.repository.MusicRepository
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyAlbum
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyArtist
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPlaylist
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifySearchResults
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTrack
+import com.lostf1sh.pixelplayeross.data.spotify.toSong
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -44,11 +54,18 @@ class SearchStateHolderTest {
         every { searchAll(any(), SearchFilterType.ARTISTS) } returns flowOf(nightArtists)
         every { searchAll(any(), SearchFilterType.PLAYLISTS) } returns flowOf(emptyList())
     }
+    private val spotifyCatalog = mockk<SpotifyCatalog>(relaxed = true)
+    private val spotifyRepository = mockk<SpotifyRepository>(relaxed = true) {
+        every { isLoggedIn } returns false
+    }
+    private val signedInSpotifyRepository = mockk<SpotifyRepository>(relaxed = true) {
+        every { isLoggedIn } returns true
+    }
 
     @Test
     fun `changing the filter shows that filter's results without waiting for the typing debounce`() = runTest {
         val owner = ownerScope()
-        val holder = SearchStateHolder(musicRepository).apply { initialize(owner) }
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository).apply { initialize(owner) }
         runCurrent()
         holder.performSearch("night")
         advanceTimeBy(SEARCH_SETTLE_MS)
@@ -68,7 +85,7 @@ class SearchStateHolderTest {
         val allMatches = MutableStateFlow<List<SearchResultItem>>(nightSongs + nightAlbums)
         every { musicRepository.searchAll("night", SearchFilterType.ALL) } returns allMatches
         val owner = ownerScope()
-        val holder = SearchStateHolder(musicRepository).apply { initialize(owner) }
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository).apply { initialize(owner) }
         runCurrent()
         holder.performSearch("night")
         advanceTimeBy(SEARCH_SETTLE_MS)
@@ -88,7 +105,7 @@ class SearchStateHolderTest {
     @Test
     fun `a filter change while the query is still debouncing searches that query with the new filter`() = runTest {
         val owner = ownerScope()
-        val holder = SearchStateHolder(musicRepository).apply { initialize(owner) }
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository).apply { initialize(owner) }
         runCurrent()
         holder.performSearch("night")
         advanceTimeBy(100L)
@@ -108,7 +125,7 @@ class SearchStateHolderTest {
     @Test
     fun `selecting the filter that is already selected does not search again`() = runTest {
         val owner = ownerScope()
-        val holder = SearchStateHolder(musicRepository).apply { initialize(owner) }
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository).apply { initialize(owner) }
         runCurrent()
         holder.performSearch("night")
         advanceTimeBy(SEARCH_SETTLE_MS)
@@ -125,7 +142,7 @@ class SearchStateHolderTest {
     @Test
     fun `changing the filter before typing a query does not search`() = runTest {
         val owner = ownerScope()
-        val holder = SearchStateHolder(musicRepository).apply { initialize(owner) }
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository).apply { initialize(owner) }
         runCurrent()
 
         holder.updateSearchFilter(SearchFilterType.ALBUMS)
@@ -140,7 +157,7 @@ class SearchStateHolderTest {
     @Test
     fun `a query typed after picking a filter searches with that filter`() = runTest {
         val owner = ownerScope()
-        val holder = SearchStateHolder(musicRepository).apply { initialize(owner) }
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository).apply { initialize(owner) }
         runCurrent()
 
         holder.updateSearchFilter(SearchFilterType.ALBUMS)
@@ -155,7 +172,7 @@ class SearchStateHolderTest {
 
     @Test
     fun `the search resumed for the surviving owner keeps its filter`() = runTest {
-        val holder = SearchStateHolder(musicRepository)
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository)
         val mainActivityOwner = ownerScope()
         val externalPlayerOwner = ownerScope()
         holder.initialize(mainActivityOwner)
@@ -176,6 +193,75 @@ class SearchStateHolderTest {
         // Once for the first owner, once replayed for the surviving one.
         verify(exactly = 2) { musicRepository.searchAll("night", SearchFilterType.ARTISTS) }
         mainActivityOwner.cancel()
+    }
+
+    @Test
+    fun `spotify results are appended after the local results`() = runTest {
+        val track = spotifyTrack("spotify-track")
+        val album = spotifyAlbum("spotify-album")
+        val artist = spotifyArtist("spotify-artist")
+        val playlist = spotifyPlaylist("spotify-playlist")
+        coEvery { spotifyCatalog.search("night", any(), any()) } returns Result.success(
+            SpotifySearchResults(
+                tracks = listOf(track),
+                albums = listOf(album),
+                artists = listOf(artist),
+                playlists = listOf(playlist)
+            )
+        )
+        val owner = ownerScope()
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, signedInSpotifyRepository)
+            .apply { initialize(owner) }
+        runCurrent()
+
+        holder.performSearch("night")
+        advanceTimeBy(SEARCH_SETTLE_MS)
+        runCurrent()
+
+        assertEquals(
+            nightSongs + nightAlbums + nightArtists + listOf(
+                SearchResultItem.SongItem(track.toSong()),
+                SearchResultItem.SpotifyAlbumItem(album),
+                SearchResultItem.SpotifyArtistItem(artist),
+                SearchResultItem.SpotifyPlaylistItem(playlist)
+            ),
+            holder.searchResults.value
+        )
+        owner.cancel()
+    }
+
+    @Test
+    fun `a failed spotify search keeps the local results`() = runTest {
+        coEvery { spotifyCatalog.search("night", any(), any()) } returns
+            Result.failure(IllegalStateException("Spotify is offline"))
+        val owner = ownerScope()
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, signedInSpotifyRepository)
+            .apply { initialize(owner) }
+        runCurrent()
+
+        holder.performSearch("night")
+        advanceTimeBy(SEARCH_SETTLE_MS)
+        runCurrent()
+
+        assertEquals(nightSongs + nightAlbums + nightArtists, holder.searchResults.value)
+        assertEquals(false, holder.isSearchingSpotify.value)
+        owner.cancel()
+    }
+
+    @Test
+    fun `nothing is asked of Spotify when signed out`() = runTest {
+        val owner = ownerScope()
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, spotifyRepository)
+            .apply { initialize(owner) }
+        runCurrent()
+
+        holder.performSearch("night")
+        advanceTimeBy(SEARCH_SETTLE_MS)
+        runCurrent()
+
+        coVerify(exactly = 0) { spotifyCatalog.search(any(), any(), any()) }
+        assertEquals(nightSongs + nightAlbums + nightArtists, holder.searchResults.value)
+        owner.cancel()
     }
 
     // Separate Job so each owner has its own identity, while still running on the test
@@ -206,6 +292,54 @@ class SearchStateHolderTest {
         dateAdded = 0L,
         albumArtUriString = null,
         songCount = 2
+    )
+
+    private fun spotifyTrack(id: String) = SpotifyTrack(
+        id = id,
+        uri = "spotify:track:$id",
+        title = id,
+        artist = "Aurora Lane",
+        album = "Coastal Lights",
+        albumId = "spotify-album",
+        imageUrl = null,
+        durationMs = 180_000L,
+        trackNumber = 1,
+        discNumber = 1,
+        year = 2021,
+        addedAt = 0L,
+        isLocal = false,
+        isPlayable = true
+    )
+
+    private fun spotifyAlbum(id: String) = SpotifyAlbum(
+        id = id,
+        uri = "spotify:album:$id",
+        name = id,
+        artist = "Aurora Lane",
+        imageUrl = null,
+        year = 2021,
+        totalTracks = 2,
+        albumType = "album"
+    )
+
+    private fun spotifyArtist(id: String) = SpotifyArtist(
+        id = id,
+        uri = "spotify:artist:$id",
+        name = id,
+        imageUrl = null,
+        genres = listOf("ambient")
+    )
+
+    private fun spotifyPlaylist(id: String) = SpotifyPlaylist(
+        id = id,
+        name = id,
+        description = null,
+        ownerId = "owner",
+        ownerName = "Owner",
+        imageUrl = null,
+        trackCount = 2,
+        snapshotId = null,
+        isCollaborative = false
     )
 
     private companion object {

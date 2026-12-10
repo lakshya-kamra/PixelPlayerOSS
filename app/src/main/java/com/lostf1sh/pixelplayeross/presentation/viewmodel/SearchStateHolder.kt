@@ -4,6 +4,11 @@ import com.lostf1sh.pixelplayeross.data.model.SearchFilterType
 import com.lostf1sh.pixelplayeross.data.model.SearchHistoryItem
 import com.lostf1sh.pixelplayeross.data.model.SearchResultItem
 import com.lostf1sh.pixelplayeross.data.repository.MusicRepository
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifySearchType
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifySearchResults
+import com.lostf1sh.pixelplayeross.data.spotify.toSong
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -37,9 +42,17 @@ import kotlinx.coroutines.FlowPreview
 @Singleton
 class SearchStateHolder @Inject constructor(
     private val musicRepository: MusicRepository,
+    private val spotifyCatalog: SpotifyCatalog,
+    private val spotifyRepository: SpotifyRepository,
 ) {
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 300L
+
+        /** Spotify is asked later than the library, so typing does not spend its quota. */
+        const val SPOTIFY_SEARCH_DEBOUNCE_MS = 400L
+
+        /** Shorter queries match too much on Spotify to be worth a request. */
+        const val SPOTIFY_MIN_QUERY_LENGTH = 2
     }
 
     private data class SearchRequest(
@@ -60,6 +73,9 @@ class SearchStateHolder @Inject constructor(
     private val _searchHistory = MutableStateFlow<ImmutableList<SearchHistoryItem>>(persistentListOf())
     val searchHistory = _searchHistory.asStateFlow()
 
+    private val _isSearchingSpotify = MutableStateFlow(false)
+    val isSearchingSpotify = _isSearchingSpotify.asStateFlow()
+
     // Replays the latest request so a collector restarted for another PlayerViewModel resumes
     // the current search; the request id check below drops a replayed query that is stale.
     private val searchRequests = MutableSharedFlow<SearchRequest>(
@@ -67,10 +83,25 @@ class SearchStateHolder @Inject constructor(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
+    // Spotify keeps its own request stream: it debounces longer than the library and must never
+    // hold up the local results.
+    private val spotifySearchRequests = MutableSharedFlow<SearchRequest>(
+        replay = 1,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     private val latestSearchRequestId = AtomicLong(0L)
+
+    // The two result sets are kept apart so a late Spotify reply can be appended, and a library
+    // update can replace the local rows, without either one dropping the other.
+    private var localResults: ImmutableList<SearchResultItem> = persistentListOf()
+    private var localResultsRequestId: Long = -1L
+    private var spotifyResults: ImmutableList<SearchResultItem> = persistentListOf()
+    private var spotifyResultsRequestId: Long = -1L
 
     private var scope: CoroutineScope? = null
     private var searchJob: Job? = null
+    private var spotifySearchJob: Job? = null
     private val owners = OwnerStack<CoroutineScope> { it }
 
     /**
@@ -92,9 +123,7 @@ class SearchStateHolder @Inject constructor(
                     val normalizedQuery = request.query
 
                     if (normalizedQuery.isBlank()) {
-                        if (_searchResults.value.isNotEmpty()) {
-                            _searchResults.value = persistentListOf()
-                        }
+                        clearResults()
                         return@collectLatest
                     }
 
@@ -107,6 +136,9 @@ class SearchStateHolder @Inject constructor(
                                         is SearchResultItem.AlbumItem -> 1
                                         is SearchResultItem.ArtistItem -> 2
                                         is SearchResultItem.PlaylistItem -> 3
+                                        is SearchResultItem.SpotifyAlbumItem -> 4
+                                        is SearchResultItem.SpotifyArtistItem -> 5
+                                        is SearchResultItem.SpotifyPlaylistItem -> 6
                                     }
                                 }
                             )
@@ -115,20 +147,141 @@ class SearchStateHolder @Inject constructor(
                                 return@collect
                             }
 
-                            val immutableResults = sortedResults.toImmutableList()
-                            if (_searchResults.value != immutableResults) {
-                                _searchResults.value = immutableResults
+                            localResults = sortedResults.toImmutableList()
+                            if (localResultsRequestId != request.requestId) {
+                                localResultsRequestId = request.requestId
+                                // A Spotify reply for another request must not stay under these
+                                // local rows; a reply already made for this request is kept.
+                                if (spotifyResultsRequestId != request.requestId) {
+                                    spotifyResults = persistentListOf()
+                                    spotifyResultsRequestId = -1L
+                                }
                             }
+                            publishResults()
                         }
                     } catch (_: CancellationException) {
                     } catch (e: Exception) {
                         if (request.requestId == latestSearchRequestId.get()) {
                             Timber.e(e, "Error performing search for query: $normalizedQuery")
-                            _searchResults.value = persistentListOf()
+                            localResults = persistentListOf()
+                            localResultsRequestId = request.requestId
+                            spotifyResults = persistentListOf()
+                            spotifyResultsRequestId = -1L
+                            publishResults()
                         }
                     }
                 }
         }
+        observeSpotifySearchRequests()
+    }
+
+    @OptIn(FlowPreview::class)
+    private fun observeSpotifySearchRequests() {
+        spotifySearchJob?.cancel()
+        spotifySearchJob = scope?.launch {
+            spotifySearchRequests
+                .debounce { request -> if (request.immediate) 0L else SPOTIFY_SEARCH_DEBOUNCE_MS }
+                .collectLatest { request ->
+                    if (request.requestId != latestSearchRequestId.get()) {
+                        return@collectLatest
+                    }
+
+                    val query = request.query
+                    val types = request.filter.spotifySearchTypes()
+                    if (
+                        query.length < SPOTIFY_MIN_QUERY_LENGTH ||
+                        types.isEmpty() ||
+                        !spotifyRepository.isLoggedIn
+                    ) {
+                        if (spotifyResultsRequestId != request.requestId) {
+                            spotifyResults = persistentListOf()
+                            spotifyResultsRequestId = -1L
+                            publishResults()
+                        }
+                        _isSearchingSpotify.value = false
+                        return@collectLatest
+                    }
+
+                    _isSearchingSpotify.value = true
+                    try {
+                        val results = spotifyCatalog.search(query, types).getOrElse { error ->
+                            if (error is CancellationException) throw error
+                            Timber.w(error, "Spotify search failed for query: $query")
+                            return@collectLatest
+                        }
+                        if (request.requestId != latestSearchRequestId.get()) {
+                            return@collectLatest
+                        }
+                        spotifyResults = results.toSearchResultItems(request.filter)
+                        spotifyResultsRequestId = request.requestId
+                        publishResults()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Spotify search failed for query: $query")
+                    } finally {
+                        if (request.requestId == latestSearchRequestId.get()) {
+                            _isSearchingSpotify.value = false
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun clearResults() {
+        localResults = persistentListOf()
+        localResultsRequestId = -1L
+        spotifyResults = persistentListOf()
+        spotifyResultsRequestId = -1L
+        _isSearchingSpotify.value = false
+        if (_searchResults.value.isNotEmpty()) {
+            _searchResults.value = persistentListOf()
+        }
+    }
+
+    private fun publishResults() {
+        val includeSpotify = spotifyResults.isNotEmpty() &&
+            (localResultsRequestId == spotifyResultsRequestId || localResults.isEmpty())
+        val combined = if (includeSpotify) {
+            (localResults + spotifyResults).toImmutableList()
+        } else {
+            localResults
+        }
+        if (_searchResults.value != combined) {
+            _searchResults.value = combined
+        }
+    }
+
+    private fun SearchFilterType.spotifySearchTypes(): Collection<SpotifySearchType> = when (this) {
+        SearchFilterType.ALL -> SpotifySearchType.entries
+        SearchFilterType.SONGS -> listOf(SpotifySearchType.TRACK)
+        SearchFilterType.ALBUMS -> listOf(SpotifySearchType.ALBUM)
+        SearchFilterType.ARTISTS -> listOf(SpotifySearchType.ARTIST)
+        SearchFilterType.PLAYLISTS -> listOf(SpotifySearchType.PLAYLIST)
+        SearchFilterType.LYRICS -> emptyList()
+    }
+
+    private fun SpotifySearchResults.toSearchResultItems(
+        filter: SearchFilterType
+    ): ImmutableList<SearchResultItem> {
+        val items = mutableListOf<SearchResultItem>()
+        if (filter == SearchFilterType.ALL || filter == SearchFilterType.SONGS) {
+            tracks.forEach { track ->
+                if (!track.isLocal && track.isPlayable) {
+                    items += SearchResultItem.SongItem(track.toSong())
+                }
+            }
+        }
+        if (filter == SearchFilterType.ALL || filter == SearchFilterType.ALBUMS) {
+            albums.forEach { items += SearchResultItem.SpotifyAlbumItem(it) }
+        }
+        if (filter == SearchFilterType.ALL || filter == SearchFilterType.ARTISTS) {
+            artists.forEach { items += SearchResultItem.SpotifyArtistItem(it) }
+        }
+        if (filter == SearchFilterType.ALL || filter == SearchFilterType.PLAYLISTS) {
+            playlists.forEach { items += SearchResultItem.SpotifyPlaylistItem(it) }
+        }
+        return items.toImmutableList()
     }
 
     /**
@@ -140,7 +293,7 @@ class SearchStateHolder @Inject constructor(
         val previousFilter = _selectedSearchFilter.value
         if (previousFilter == filterType) return
         if (filterType == SearchFilterType.LYRICS || previousFilter == SearchFilterType.LYRICS) {
-            _searchResults.value = persistentListOf()
+            clearResults()
         }
         _selectedSearchFilter.value = filterType
 
@@ -184,23 +337,26 @@ class SearchStateHolder @Inject constructor(
 
     private fun requestSearch(normalizedQuery: String, immediate: Boolean) {
         val requestId = latestSearchRequestId.incrementAndGet()
+        val filter = _selectedSearchFilter.value
 
         if (normalizedQuery.isBlank()) {
-            if (_searchResults.value.isNotEmpty()) {
-                _searchResults.value = persistentListOf()
-            }
+            clearResults()
+        } else {
+            _isSearchingSpotify.value = normalizedQuery.length >= SPOTIFY_MIN_QUERY_LENGTH &&
+                filter != SearchFilterType.LYRICS &&
+                spotifyRepository.isLoggedIn
         }
 
         // The request carries its filter, so a request replayed for another PlayerViewModel
         // searches with the filter it was made for.
-        searchRequests.tryEmit(
-            SearchRequest(
-                query = normalizedQuery,
-                filter = _selectedSearchFilter.value,
-                requestId = requestId,
-                immediate = immediate,
-            )
+        val request = SearchRequest(
+            query = normalizedQuery,
+            filter = filter,
+            requestId = requestId,
+            immediate = immediate,
         )
+        searchRequests.tryEmit(request)
+        spotifySearchRequests.tryEmit(request)
     }
 
     fun deleteSearchHistoryItem(query: String) {
@@ -238,7 +394,12 @@ class SearchStateHolder @Inject constructor(
     fun onCleared(owner: CoroutineScope) {
         owners.remove(owner) { next ->
             scope = next
-            if (next != null) observeSearchRequests() else searchJob?.cancel()
+            if (next != null) {
+                observeSearchRequests()
+            } else {
+                searchJob?.cancel()
+                spotifySearchJob?.cancel()
+            }
         }
     }
 }
