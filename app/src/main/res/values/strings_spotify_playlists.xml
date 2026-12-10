@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="spotify_playlist_new">New playlist</string>
+    <string name="spotify_playlist_rename">Rename</string>
+    <string name="spotify_playlist_delete">Delete</string>
+    <string name="spotify_playlist_remove_song">Remove from playlist</string>
+    <string name="spotify_playlist_play">Play</string>
+    <string name="spotify_playlist_shuffle">Shuffle</string>
+    <string name="spotify_playlist_sheet_title">Add to Spotify playlist</string>
+    <string name="spotify_playlist_sheet_title_songs">Add %1$d songs to Spotify playlist</string>
+    <string name="spotify_playlist_added_to">Added to %1$s</string>
+    <string name="spotify_playlist_nothing_added">None of these songs can be added to a Spotify playlist.</string>
+    <string name="spotify_playlist_empty_hint">No playlists you own yet. Create one to add these songs.</string>
+    <string name="spotify_playlist_edit_failed">Spotify could not make that change: %1$s</string>
+    <string name="spotify_playlist_add_failed">Spotify could not add those songs: %1$s</string>
+    <string name="spotify_playlist_add_failed_generic">Spotify could not add those songs. Check your connection and try again.</string>
+    <string name="spotify_playlist_edit_failed_generic">Spotify could not make that change. Check your connection and try again.</string>
+    <string name="spotify_playlist_more_options">More options</string>
+    <string name="spotify_playlist_unlike">Unlike</string>
+</resources>

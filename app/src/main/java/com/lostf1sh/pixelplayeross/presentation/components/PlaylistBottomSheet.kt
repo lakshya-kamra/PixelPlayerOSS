@@ -49,6 +49,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.media3.common.util.UnstableApi
 import com.lostf1sh.pixelplayeross.R
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
+import com.lostf1sh.pixelplayeross.presentation.spotify.playlists.SpotifyAddToPlaylistSheet
 import com.lostf1sh.pixelplayeross.data.model.isSmartPlaylist
 import com.lostf1sh.pixelplayeross.presentation.components.subcomps.LibraryActionRow
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
@@ -59,7 +61,11 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 
 @androidx.annotation.OptIn(UnstableApi::class)
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Asks which playlist [songs] should go to. Songs from Spotify go to the account's Spotify
+ * playlists and everything else to the app's own; a playlist of one kind cannot hold the
+ * other. From a selection holding both, the app's own songs are the ones added.
+ */
 @Composable
 fun PlaylistBottomSheet(
     playlistUiState: PlaylistUiState,
@@ -69,6 +75,33 @@ fun PlaylistBottomSheet(
     playerViewModel: PlayerViewModel,
     playlistViewModel: PlaylistViewModel = hiltViewModel(),
     currentPlaylistId: String? = null
+) {
+    val librarySongs = remember(songs) { songs.filterNot { it.isSpotifyTrack() }.toImmutableList() }
+    if (songs.isNotEmpty() && librarySongs.isEmpty()) {
+        SpotifyAddToPlaylistSheet(songs = songs, onDismiss = onDismiss)
+    } else {
+        LibraryPlaylistBottomSheet(
+            playlistUiState = playlistUiState,
+            songs = librarySongs,
+            onDismiss = onDismiss,
+            bottomBarHeight = bottomBarHeight,
+            playerViewModel = playerViewModel,
+            playlistViewModel = playlistViewModel,
+            currentPlaylistId = currentPlaylistId
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryPlaylistBottomSheet(
+    playlistUiState: PlaylistUiState,
+    songs: ImmutableList<Song>,
+    onDismiss: () -> Unit,
+    bottomBarHeight: Dp,
+    playerViewModel: PlayerViewModel,
+    playlistViewModel: PlaylistViewModel,
+    currentPlaylistId: String?
 ) {
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 

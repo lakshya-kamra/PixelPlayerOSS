@@ -24,12 +24,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -41,8 +51,8 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -61,6 +71,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lostf1sh.pixelplayeross.R
@@ -69,7 +80,11 @@ import com.lostf1sh.pixelplayeross.data.database.SpotifyTrackEntity
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncStage
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncState
+import com.lostf1sh.pixelplayeross.presentation.components.CreatePlaylistDialogRedesigned
+import com.lostf1sh.pixelplayeross.presentation.components.DeletePlaylistsConfirmationDialog
 import com.lostf1sh.pixelplayeross.presentation.components.SmartImage
+import com.lostf1sh.pixelplayeross.presentation.components.subcomps.TightWrapText
+import com.lostf1sh.pixelplayeross.presentation.screens.RenamePlaylistDialog
 import com.lostf1sh.pixelplayeross.presentation.spotify.SpotifyLinks
 import com.lostf1sh.pixelplayeross.presentation.spotify.auth.SpotifyGreen
 import com.lostf1sh.pixelplayeross.ui.theme.RoundedSans
@@ -90,6 +105,8 @@ fun SpotifyDashboardScreen(
     val openCollection by viewModel.openCollection.collectAsStateWithLifecycle()
     val openPlaylist by viewModel.openPlaylist.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val editMessage by viewModel.editMessage.collectAsStateWithLifecycle()
+    val editBusyKeys by viewModel.editBusyKeys.collectAsStateWithLifecycle()
 
     // Disconnecting, here or from Accounts, leaves nothing for this screen to show.
     LaunchedEffect(isLoggedIn) {
@@ -105,6 +122,11 @@ fun SpotifyDashboardScreen(
         viewModel.playbackEvents.collect { playbackProblem = it }
     }
 
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showRenamePlaylistDialog by remember { mutableStateOf(false) }
+    var showDeletePlaylistDialog by remember { mutableStateOf(false) }
+    var playlistMenuExpanded by remember { mutableStateOf(false) }
+
     val openInSpotify: (String) -> Unit = { uri ->
         if (!SpotifyLinks.open(context, uri)) {
             Toast.makeText(context, R.string.spotify_dash_open_failed, Toast.LENGTH_SHORT).show()
@@ -117,6 +139,11 @@ fun SpotifyDashboardScreen(
         null -> stringResource(R.string.spotify_title)
         SpotifyCollection.LikedSongs -> stringResource(R.string.spotify_dash_liked_songs)
         is SpotifyCollection.Playlist -> openPlaylist?.name.orEmpty()
+    }
+    val ownedPlaylist = if (collection is SpotifyCollection.Playlist) {
+        openPlaylist?.takeIf { it.ownerId != null && it.ownerId == viewModel.userId }
+    } else {
+        null
     }
 
     Scaffold(
@@ -147,55 +174,154 @@ fun SpotifyDashboardScreen(
                             contentDescription = stringResource(R.string.auth_cd_back)
                         )
                     }
+                },
+                actions = {
+                    if (ownedPlaylist != null) {
+                        Box {
+                            IconButton(
+                                onClick = { playlistMenuExpanded = true },
+                                enabled = !editBusyKeys.contains("deletePlaylist:${ownedPlaylist.id}")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.spotify_playlist_more_options)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = playlistMenuExpanded,
+                                onDismissRequest = { playlistMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.spotify_playlist_rename)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    onClick = {
+                                        playlistMenuExpanded = false
+                                        showRenamePlaylistDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.spotify_playlist_delete)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                    onClick = {
+                                        playlistMenuExpanded = false
+                                        showDeletePlaylistDialog = true
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             )
         }
     ) { scaffoldPadding ->
-      Column(modifier = Modifier.fillMaxSize().padding(scaffoldPadding)) {
-        playbackProblem?.let { problem ->
-            PlaybackProblemCard(
-                problem = problem,
-                onOpenSpotify = { SpotifyLinks.openApp(context) },
-                onDismiss = { playbackProblem = null },
-                cardShape = cardShape
-            )
-        }
-        val paddingValues = PaddingValues(0.dp)
-        if (collection == null) {
-            LibraryOverview(
-                displayName = viewModel.displayName,
-                likedSongCount = likedSongCount,
-                playlists = playlists,
-                syncState = syncState,
-                onSync = viewModel::sync,
-                onDismissSyncResult = viewModel::dismissSyncResult,
-                onLogout = viewModel::logout,
-                onOpen = viewModel::open,
-                cardShape = cardShape,
-                paddingValues = paddingValues
-            )
-        } else {
-            val playlist = openPlaylist
-            CollectionTracks(
-                tracks = tracks,
-                isReadable = collection is SpotifyCollection.LikedSongs || playlist?.isReadable != false,
-                onOpenCollectionInSpotify = {
-                    openInSpotify(
-                        when (collection) {
-                            SpotifyCollection.LikedSongs -> SpotifyLinks.LIKED_SONGS_URI
-                            is SpotifyCollection.Playlist -> SpotifyLinks.playlistUri(collection.id)
+        Column(modifier = Modifier.fillMaxSize().padding(scaffoldPadding)) {
+            playbackProblem?.let { problem ->
+                PlaybackProblemCard(
+                    problem = problem,
+                    onOpenSpotify = { SpotifyLinks.openApp(context) },
+                    onDismiss = { playbackProblem = null },
+                    cardShape = cardShape
+                )
+            }
+            editMessage?.let { message ->
+                EditProblemCard(
+                    message = message,
+                    onDismiss = viewModel::dismissEditMessage,
+                    cardShape = cardShape
+                )
+            }
+            val paddingValues = PaddingValues(0.dp)
+            if (collection == null) {
+                LibraryOverview(
+                    displayName = viewModel.displayName,
+                    likedSongCount = likedSongCount,
+                    playlists = playlists,
+                    syncState = syncState,
+                    isCreateBusy = editBusyKeys.contains("createPlaylist"),
+                    onSync = viewModel::sync,
+                    onDismissSyncResult = viewModel::dismissSyncResult,
+                    onLogout = viewModel::logout,
+                    onOpen = viewModel::open,
+                    onCreatePlaylist = { showCreatePlaylistDialog = true },
+                    cardShape = cardShape,
+                    paddingValues = paddingValues
+                )
+            } else {
+                val playlist = openPlaylist
+                CollectionTracks(
+                    collection = collection,
+                    tracks = tracks,
+                    isReadable = collection is SpotifyCollection.LikedSongs || playlist?.isReadable != false,
+                    isOwnedPlaylist = ownedPlaylist != null,
+                    busyKeys = editBusyKeys,
+                    onOpenCollectionInSpotify = {
+                        openInSpotify(
+                            when (collection) {
+                                SpotifyCollection.LikedSongs -> SpotifyLinks.LIKED_SONGS_URI
+                                is SpotifyCollection.Playlist -> SpotifyLinks.playlistUri(collection.id)
+                            }
+                        )
+                    },
+                    onPlayCollectionInApp = {
+                        if (collection is SpotifyCollection.Playlist) {
+                            viewModel.playContext(SpotifyLinks.playlistUri(collection.id))
                         }
-                    )
-                },
-                onOpenTrack = { track ->
-                    playbackProblem = null
-                    viewModel.play(track)
-                },
-                cardShape = cardShape,
-                paddingValues = paddingValues
-            )
+                    },
+                    onPlayFromStart = {
+                        playbackProblem = null
+                        viewModel.playFromStart()
+                    },
+                    onShuffle = {
+                        playbackProblem = null
+                        viewModel.shufflePlay()
+                    },
+                    onOpenTrack = { track ->
+                        playbackProblem = null
+                        viewModel.play(track)
+                    },
+                    onUnlike = viewModel::unlike,
+                    onRemoveFromPlaylist = { track ->
+                        if (collection is SpotifyCollection.Playlist) {
+                            viewModel.removeFromPlaylist(collection.id, track.uri)
+                        }
+                    },
+                    cardShape = cardShape,
+                    paddingValues = paddingValues
+                )
+            }
         }
-      }
+    }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialogRedesigned(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { name ->
+                viewModel.createPlaylist(name) { showCreatePlaylistDialog = false }
+            }
+        )
+    }
+
+    val playlistForDialogs = ownedPlaylist
+    if (showRenamePlaylistDialog && playlistForDialogs != null) {
+        RenamePlaylistDialog(
+            currentName = playlistForDialogs.name,
+            onDismiss = { showRenamePlaylistDialog = false },
+            onRename = { name ->
+                viewModel.renamePlaylist(playlistForDialogs.id, name) { showRenamePlaylistDialog = false }
+            }
+        )
+    }
+
+    if (showDeletePlaylistDialog && playlistForDialogs != null) {
+        DeletePlaylistsConfirmationDialog(
+            count = 1,
+            onConfirm = {
+                viewModel.deletePlaylist(playlistForDialogs.id) {
+                    showDeletePlaylistDialog = false
+                }
+            },
+            onDismiss = { showDeletePlaylistDialog = false }
+        )
     }
 }
 
@@ -243,15 +369,54 @@ private fun PlaybackProblemCard(
 }
 
 @Composable
+private fun EditProblemCard(
+    message: SpotifyEditMessage,
+    onDismiss: () -> Unit,
+    cardShape: AbsoluteSmoothCornerShape
+) {
+    val text = when (message) {
+        SpotifyEditMessage.NeedsReconnect -> stringResource(R.string.spotify_like_needs_reconnect)
+        is SpotifyEditMessage.Failed -> {
+            val detail = message.message
+            if (detail != null) stringResource(R.string.spotify_playlist_edit_failed, detail)
+            else stringResource(R.string.spotify_playlist_edit_failed_generic)
+        }
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    ) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = RoundedSans,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.spotify_dash_dismiss), fontFamily = RoundedSans)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LibraryOverview(
     displayName: String?,
     likedSongCount: Int,
     playlists: ImmutableList<SpotifyPlaylistEntity>,
     syncState: SpotifySyncState,
+    isCreateBusy: Boolean,
     onSync: () -> Unit,
     onDismissSyncResult: () -> Unit,
     onLogout: () -> Unit,
     onOpen: (SpotifyCollection) -> Unit,
+    onCreatePlaylist: () -> Unit,
     cardShape: AbsoluteSmoothCornerShape,
     paddingValues: PaddingValues
 ) {
@@ -349,13 +514,33 @@ private fun LibraryOverview(
         }
 
         item(key = "playlists-header") {
-            Text(
-                text = stringResource(R.string.dash_title_playlists),
-                style = MaterialTheme.typography.titleMedium,
-                fontFamily = RoundedSans,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.dash_title_playlists),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = RoundedSans,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalIconButton(
+                    onClick = onCreatePlaylist,
+                    enabled = !isCreateBusy,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.spotify_playlist_new)
+                    )
+                }
+            }
         }
 
         if (playlists.isEmpty()) {
@@ -547,10 +732,18 @@ private fun CollectionRow(
 
 @Composable
 private fun CollectionTracks(
+    collection: SpotifyCollection,
     tracks: ImmutableList<SpotifyTrackEntity>,
     isReadable: Boolean,
+    isOwnedPlaylist: Boolean,
+    busyKeys: Set<String>,
     onOpenCollectionInSpotify: () -> Unit,
+    onPlayCollectionInApp: () -> Unit,
+    onPlayFromStart: () -> Unit,
+    onShuffle: () -> Unit,
     onOpenTrack: (SpotifyTrackEntity) -> Unit,
+    onUnlike: (SpotifyTrackEntity) -> Unit,
+    onRemoveFromPlaylist: (SpotifyTrackEntity) -> Unit,
     cardShape: AbsoluteSmoothCornerShape,
     paddingValues: PaddingValues
 ) {
@@ -561,6 +754,82 @@ private fun CollectionTracks(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 168.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        if (tracks.isNotEmpty()) {
+            item(key = "playback-actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onPlayFromStart,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(76.dp),
+                        enabled = tracks.isNotEmpty(),
+                        shape = AbsoluteSmoothCornerShape(
+                            cornerRadiusTL = 60.dp,
+                            smoothnessAsPercentTR = 60,
+                            cornerRadiusTR = 14.dp,
+                            smoothnessAsPercentTL = 60,
+                            cornerRadiusBL = 60.dp,
+                            smoothnessAsPercentBR = 60,
+                            cornerRadiusBR = 14.dp,
+                            smoothnessAsPercentBL = 60
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.spotify_playlist_play),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                        TightWrapText(
+                            text = stringResource(R.string.spotify_playlist_play),
+                            modifier = Modifier.padding(end = 4.dp),
+                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 2,
+                            lineHeight = 20.sp
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onShuffle,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(76.dp),
+                        enabled = tracks.isNotEmpty(),
+                        shape = AbsoluteSmoothCornerShape(
+                            cornerRadiusTL = 14.dp,
+                            smoothnessAsPercentTR = 60,
+                            cornerRadiusTR = 60.dp,
+                            smoothnessAsPercentTL = 60,
+                            cornerRadiusBL = 14.dp,
+                            smoothnessAsPercentBR = 60,
+                            cornerRadiusBR = 60.dp,
+                            smoothnessAsPercentBL = 60
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Shuffle,
+                            contentDescription = stringResource(R.string.spotify_playlist_shuffle),
+                            modifier = Modifier.size(ButtonDefaults.IconSize)
+                        )
+                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                        TightWrapText(
+                            text = stringResource(R.string.spotify_playlist_shuffle),
+                            modifier = Modifier.padding(end = 4.dp),
+                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 2,
+                            lineHeight = 20.sp
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "collection-header") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -580,14 +849,27 @@ private fun CollectionTracks(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    FilledTonalButton(onClick = onOpenCollectionInSpotify) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.spotify_dash_open_in_spotify), fontFamily = RoundedSans)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!isReadable && collection is SpotifyCollection.Playlist) {
+                            FilledTonalButton(onClick = onPlayCollectionInApp) {
+                                Icon(
+                                    Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.spotify_playlist_play), fontFamily = RoundedSans)
+                            }
+                        }
+                        FilledTonalButton(onClick = onOpenCollectionInSpotify) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.spotify_dash_open_in_spotify), fontFamily = RoundedSans)
+                        }
                     }
                 }
             }
@@ -606,14 +888,35 @@ private fun CollectionTracks(
         }
 
         items(tracks, key = { it.position }) { track ->
-            TrackRow(track = track, onClick = { onOpenTrack(track) })
+            TrackRow(
+                track = track,
+                isLikedSongs = collection is SpotifyCollection.LikedSongs,
+                isOwnedPlaylist = isOwnedPlaylist,
+                isBusy = when {
+                    collection is SpotifyCollection.LikedSongs -> busyKeys.contains("unlike:${track.uri}")
+                    collection is SpotifyCollection.Playlist -> busyKeys.contains("removeFromPlaylist:${collection.id}:${track.uri}")
+                    else -> false
+                },
+                onClick = { onOpenTrack(track) },
+                onUnlike = { onUnlike(track) },
+                onRemoveFromPlaylist = { onRemoveFromPlaylist(track) }
+            )
         }
     }
 }
 
 @Composable
-private fun TrackRow(track: SpotifyTrackEntity, onClick: () -> Unit) {
+private fun TrackRow(
+    track: SpotifyTrackEntity,
+    isLikedSongs: Boolean,
+    isOwnedPlaylist: Boolean,
+    isBusy: Boolean,
+    onClick: () -> Unit,
+    onUnlike: () -> Unit,
+    onRemoveFromPlaylist: () -> Unit
+) {
     val rowShape = RoundedCornerShape(14.dp)
+    var menuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -653,6 +956,36 @@ private fun TrackRow(track: SpotifyTrackEntity, onClick: () -> Unit) {
             fontFamily = RoundedSans,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (isLikedSongs) {
+            IconButton(onClick = onUnlike, enabled = !isBusy) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = stringResource(R.string.spotify_playlist_unlike),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        } else if (isOwnedPlaylist) {
+            Box {
+                IconButton(onClick = { menuExpanded = true }, enabled = !isBusy) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.spotify_playlist_more_options)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.spotify_playlist_remove_song)) },
+                        onClick = {
+                            menuExpanded = false
+                            onRemoveFromPlaylist()
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 

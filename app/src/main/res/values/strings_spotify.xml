@@ -38,7 +38,7 @@
     <string name="spotify_dash_playlist_unreadable">%1$s · Spotify only shares the songs of playlists you own</string>
     <string name="spotify_dash_playlists_empty">No playlists yet. Sync to load your library.</string>
     <string name="spotify_dash_tracks_empty">No songs here yet</string>
-    <string name="spotify_dash_tracks_unreadable">Spotify does not share the songs of playlists you only follow. Open it in Spotify to listen.</string>
+    <string name="spotify_dash_tracks_unreadable">Spotify does not share the songs of playlists you only follow, so they cannot be listed here. You can still play the playlist.</string>
     <string name="spotify_dash_playback_note">Tap a song to play it here. The sound comes from the Spotify app on this phone, so it has to be installed and signed in.</string>
     <string name="spotify_play_no_device">Spotify is not running on this phone. Open it once, then come back and tap the song again.</string>
     <string name="spotify_play_open_spotify">Open Spotify</string>

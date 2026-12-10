@@ -4,11 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lostf1sh.pixelplayeross.data.database.SpotifyPlaylistEntity
 import com.lostf1sh.pixelplayeross.data.database.SpotifyTrackEntity
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyEditNotAllowedException
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyLibraryEditor
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackController
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncState
 import com.lostf1sh.pixelplayeross.data.spotify.toSong
+import com.lostf1sh.pixelplayeross.data.spotify.toTrack
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -37,11 +40,20 @@ sealed interface SpotifyCollection {
     data class Playlist(override val id: String) : SpotifyCollection
 }
 
+/** A library edit that Spotify refused or could not be carried out. */
+sealed interface SpotifyEditMessage {
+    /** The sign-in is missing the scopes for editing; reconnecting fixes it. */
+    data object NeedsReconnect : SpotifyEditMessage
+    /** [message] is what went wrong in Spotify's or the system's words, when it gave any. */
+    data class Failed(val message: String?) : SpotifyEditMessage
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SpotifyDashboardViewModel @Inject constructor(
     private val repository: SpotifyRepository,
-    private val playbackController: SpotifyPlaybackController
+    private val playbackController: SpotifyPlaybackController,
+    private val editor: SpotifyLibraryEditor
 ) : ViewModel() {
 
     /** Reasons playback could not start, for the screen to explain once each. */
@@ -50,6 +62,8 @@ class SpotifyDashboardViewModel @Inject constructor(
     val isLoggedIn: StateFlow<Boolean> = repository.isLoggedInFlow
     val syncState: StateFlow<SpotifySyncState> = repository.syncState
     val displayName: String? get() = repository.displayName
+    val userId: String? get() = repository.userId
+    val canEdit: Boolean get() = editor.canEdit
 
     val playlists: StateFlow<ImmutableList<SpotifyPlaylistEntity>> = repository.getPlaylists()
         .map { it.toImmutableList() }
@@ -75,6 +89,12 @@ class SpotifyDashboardViewModel @Inject constructor(
         .map { it.toImmutableList() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentListOf())
 
+    private val _editMessage = MutableStateFlow<SpotifyEditMessage?>(null)
+    val editMessage: StateFlow<SpotifyEditMessage?> = _editMessage.asStateFlow()
+
+    private val _editBusyKeys = MutableStateFlow<Set<String>>(emptySet())
+    val editBusyKeys: StateFlow<Set<String>> = _editBusyKeys.asStateFlow()
+
     init {
         if (repository.isLoggedIn && repository.isSyncDue) {
             repository.requestSync()
@@ -84,6 +104,10 @@ class SpotifyDashboardViewModel @Inject constructor(
     fun sync() = repository.requestSync()
 
     fun dismissSyncResult() = repository.clearSyncResult()
+
+    fun dismissEditMessage() {
+        _editMessage.value = null
+    }
 
     fun open(collection: SpotifyCollection) {
         _openCollection.value = collection
@@ -99,7 +123,88 @@ class SpotifyDashboardViewModel @Inject constructor(
         playbackController.play(shown.map { it.toSong() }, shown.indexOf(track).coerceAtLeast(0))
     }
 
+    /** Plays the open collection in order from the start. */
+    fun playFromStart() {
+        val shown = tracks.value
+        if (shown.isEmpty()) return
+        playbackController.play(shown.map { it.toSong() }, 0)
+    }
+
+    /** Plays the open collection in a random order. */
+    fun shufflePlay() {
+        val shown = tracks.value
+        if (shown.isEmpty()) return
+        playbackController.play(shown.shuffled().map { it.toSong() }, 0)
+    }
+
+    /** Plays a Spotify context (album/playlist/artist) in Spotify's own order. */
+    fun playContext(contextUri: String) {
+        playbackController.playContext(contextUri)
+    }
+
     fun logout() {
         viewModelScope.launch { repository.logout() }
     }
+
+    fun createPlaylist(name: String, onSuccess: () -> Unit = {}) {
+        launchEdit("createPlaylist", onSuccess = onSuccess) { editor.createPlaylist(name).map { } }
+    }
+
+    fun renamePlaylist(playlistId: String, name: String, onSuccess: () -> Unit = {}) {
+        launchEdit("renamePlaylist:$playlistId", onSuccess = onSuccess) {
+            editor.renamePlaylist(playlistId, name)
+        }
+    }
+
+    fun deletePlaylist(playlistId: String, onSuccess: () -> Unit = {}) {
+        launchEdit("deletePlaylist:$playlistId", onSuccess = {
+            closeCollection()
+            onSuccess()
+        }) {
+            editor.deletePlaylist(playlistId)
+        }
+    }
+
+    fun removeFromPlaylist(playlistId: String, uri: String) {
+        launchEdit("removeFromPlaylist:$playlistId:$uri") {
+            editor.removeFromPlaylist(playlistId, uri)
+        }
+    }
+
+    fun unlike(track: SpotifyTrackEntity) {
+        launchEdit("unlike:${track.uri}") {
+            editor.setLiked(track.toTrack(), liked = false)
+        }
+    }
+
+    private fun launchEdit(
+        key: String,
+        onSuccess: () -> Unit = {},
+        block: suspend () -> Result<Unit>
+    ) {
+        if (!tryStartEdit(key)) return
+        viewModelScope.launch {
+            val result = block()
+            finishEdit(key)
+            result.onSuccess { onSuccess() }
+                .onFailure { _editMessage.value = it.toEditMessage() }
+        }
+    }
+
+    private fun tryStartEdit(key: String): Boolean {
+        val current = _editBusyKeys.value
+        if (key in current) return false
+        _editBusyKeys.value = current + key
+        return true
+    }
+
+    private fun finishEdit(key: String) {
+        _editBusyKeys.value = _editBusyKeys.value - key
+    }
+
+    private fun Throwable.toEditMessage(): SpotifyEditMessage = when (this) {
+        is SpotifyEditNotAllowedException -> SpotifyEditMessage.NeedsReconnect
+        else -> SpotifyEditMessage.Failed(message)
+    }
 }
+
