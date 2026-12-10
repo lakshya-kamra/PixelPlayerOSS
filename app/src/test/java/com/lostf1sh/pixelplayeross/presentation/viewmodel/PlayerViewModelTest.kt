@@ -104,7 +104,9 @@ class PlayerViewModelTest {
     private val mockSongRemovalStateHolder: SongRemovalStateHolder = mockk(relaxed = true)
     private val mockExternalMediaStateHolder: ExternalMediaStateHolder = mockk(relaxed = true)
     private val mockThemeStateHolder: ThemeStateHolder = mockk(relaxed = true)
-    private val mockMultiSelectionStateHolder: MultiSelectionStateHolder = mockk(relaxed = true)
+    private val mockMultiSelectionStateHolder: MultiSelectionStateHolder = mockk(relaxed = true) {
+        every { unselectable } returns kotlinx.coroutines.flow.MutableSharedFlow()
+    }
     private val mockPlaylistSelectionStateHolder: PlaylistSelectionStateHolder = mockk(relaxed = true)
     private lateinit var mockMediaControllerFactory: com.lostf1sh.pixelplayeross.data.media.MediaControllerFactory
 
@@ -427,6 +429,19 @@ class PlayerViewModelTest {
             advanceUntilIdle()
 
             assertEquals(-42L, awaitItem())
+            cancelAndConsumeRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `album navigation from player leads a Spotify song to its Spotify album`() = runTest {
+        com.lostf1sh.pixelplayeross.data.spotify.SpotifyAlbumIds.remember("spotify:track:navTest", "alNav")
+
+        playerViewModel.spotifyAlbumNavigationRequests.test {
+            playerViewModel.triggerAlbumNavigationFromPlayer(-1L, "spotify:track:navTest")
+            advanceUntilIdle()
+
+            assertEquals("alNav", awaitItem())
             cancelAndConsumeRemainingEvents()
         }
     }

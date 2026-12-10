@@ -65,10 +65,11 @@ sealed class Screen(val route: String) {
         fun createSpotifyRoute(spotifyAlbumId: String) = "album_detail/$SPOTIFY_PREFIX$spotifyAlbumId"
 
         /** The album [song] is on, wherever that album lives. */
-        fun routeFor(song: Song): String {
-            val spotifyAlbumId = if (song.isSpotifyTrack()) SpotifyAlbumIds.of(song.id) else null
-            return if (spotifyAlbumId != null) createSpotifyRoute(spotifyAlbumId) else createRoute(song.albumId)
-        }
+        fun routeFor(song: Song): String = spotifyRouteFor(song) ?: createRoute(song.albumId)
+
+        /** The Spotify album [song] is on, or null if it is not a Spotify song or its album is not known. */
+        fun spotifyRouteFor(song: Song): String? =
+            song.takeIf { it.isSpotifyTrack() }?.let { SpotifyAlbumIds.of(it.id) }?.let(::createSpotifyRoute)
 
         /** The Spotify album id in the route's `albumId` argument, or null for a library album. */
         fun spotifyAlbumId(routeArgument: String?): String? =

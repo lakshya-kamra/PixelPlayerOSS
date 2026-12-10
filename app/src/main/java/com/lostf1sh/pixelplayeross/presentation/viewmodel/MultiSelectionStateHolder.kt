@@ -1,6 +1,11 @@
 package com.lostf1sh.pixelplayeross.presentation.viewmodel
 
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +60,14 @@ class MultiSelectionStateHolder @Inject constructor() {
      * long press that toggles its first song, and any change other than a drag step resets this.
      */
     private var dragSelectionOrigin: List<Song>? = null
+
+    private val _unselectable = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+
+    /** Fires when songs asked into the selection were left out of it. */
+    val unselectable: SharedFlow<Unit> = _unselectable.asSharedFlow()
 
     /**
      * Toggles the selection state of a song.
@@ -173,7 +186,16 @@ class MultiSelectionStateHolder @Inject constructor() {
     /**
      * Updates all state flows atomically.
      */
-    private fun updateState(songs: List<Song>, ids: Set<String>) {
+    private fun updateState(requestedSongs: List<Song>, requestedIds: Set<String>) {
+        // Most of what a selection offers is done to files: delete, share, edit tags, download.
+        // A Spotify track is not a file, so it stays out and the owner is told.
+        val songs = requestedSongs.filterNot { it.isSpotifyTrack() }
+        val ids = if (songs.size == requestedSongs.size) {
+            requestedIds
+        } else {
+            _unselectable.tryEmit(Unit)
+            songs.mapTo(linkedSetOf()) { it.id }
+        }
         dragSelectionOrigin = null
         _selectedSongs.value = songs.toImmutableList()
         _selectedSongIds.value = ids

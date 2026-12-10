@@ -47,6 +47,7 @@ import com.lostf1sh.pixelplayeross.data.model.Lyrics
 import com.lostf1sh.pixelplayeross.data.model.LyricsSourcePreference
 import com.lostf1sh.pixelplayeross.data.model.SearchFilterType
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyAlbumIds
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlayerBridge
 import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
@@ -611,6 +612,10 @@ class PlayerViewModel @Inject constructor(
 
     private val _albumNavigationRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     val albumNavigationRequests = _albumNavigationRequests.asSharedFlow()
+
+    /** The same request for an album in Spotify's catalogue, by its Spotify id. */
+    private val _spotifyAlbumNavigationRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val spotifyAlbumNavigationRequests = _spotifyAlbumNavigationRequests.asSharedFlow()
     private val _artistNavigationRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     val artistNavigationRequests = _artistNavigationRequests.asSharedFlow()
     private val _searchNavDoubleTapEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -1231,6 +1236,17 @@ class PlayerViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     init {
+        // Long-pressing a Spotify song selects nothing; say why, once per gesture.
+        viewModelScope.launch {
+            var lastShownAt = 0L
+            multiSelectionStateHolder.unselectable.collect {
+                val now = System.nanoTime() / 1_000_000L
+                if (now - lastShownAt >= 2_500L) {
+                    lastShownAt = now
+                    _toastEvents.emit(context.getString(R.string.spotify_select_unavailable))
+                }
+            }
+        }
         // Playback that Spotify refused has no screen of its own to say so on.
         viewModelScope.launch {
             spotifyBridge.playbackEvents.collect { event ->
@@ -2266,7 +2282,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun triggerAlbumNavigationFromPlayer(albumId: Long, songId: String? = null) {
-        if (albumId == -1L) {
+        // A Spotify song has no library album; its album is one of Spotify's.
+        val spotifyAlbumId = songId?.takeIf(::isSpotifyTrackUri)?.let(SpotifyAlbumIds::of)
+        if (albumId == -1L && spotifyAlbumId == null) {
             Timber.tag("AlbumDebug").d("triggerAlbumNavigationFromPlayer ignored invalid albumId=$albumId")
             return
         }
@@ -2279,8 +2297,8 @@ class PlayerViewModel @Inject constructor(
 
         albumNavigationJob?.cancel()
         albumNavigationJob = viewModelScope.launch {
-            val indexedAlbumId = resolveIndexedAlbumId(albumId, songId)
-            if (indexedAlbumId == -1L) return@launch
+            val indexedAlbumId = if (spotifyAlbumId != null) -1L else resolveIndexedAlbumId(albumId, songId)
+            if (spotifyAlbumId == null && indexedAlbumId == -1L) return@launch
             val currentSong = playbackStateHolder.stablePlayerState.value.currentSong
             Timber.tag("AlbumDebug").d(
                 "triggerAlbumNavigationFromPlayer: albumId=$indexedAlbumId, songId=${currentSong?.id}, title=${currentSong?.title}"
@@ -2292,7 +2310,11 @@ class PlayerViewModel @Inject constructor(
                 awaitPlayerCollapse()
             }
 
-            _albumNavigationRequests.emit(indexedAlbumId)
+            if (spotifyAlbumId != null) {
+                _spotifyAlbumNavigationRequests.emit(spotifyAlbumId)
+            } else {
+                _albumNavigationRequests.emit(indexedAlbumId)
+            }
         }
     }
 

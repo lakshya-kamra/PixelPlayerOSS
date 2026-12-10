@@ -29,4 +29,15 @@ internal fun PlayerAlbumNavigationEffect(
             )
         }
     }
+    LaunchedEffect(navController) {
+        playerViewModel.spotifyAlbumNavigationRequests.collectLatest { spotifyAlbumId ->
+            sheetMotionController.snapCollapsed(latestSheetCollapsedTargetY)
+            playerViewModel.collapsePlayerSheet()
+
+            navController.navigateSafelyReplacing(
+                route = Screen.AlbumDetail.createSpotifyRoute(spotifyAlbumId),
+                patternToPop = Screen.AlbumDetail.route
+            )
+        }
+    }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavHostController
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
 import com.lostf1sh.pixelplayeross.presentation.navigation.Screen
 import com.lostf1sh.pixelplayeross.presentation.navigation.navigateSafelyReplacing
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
@@ -83,10 +84,16 @@ internal fun rememberSheetActionHandlers(
             queueSheetControllerState.value.animate(false)
             sheetModalOverlayControllerState.value.updateSelectedSongForInfo(null)
             scope.launch {
-                val albumId = playerViewModelState.value.resolveIndexedAlbumId(song.albumId, song.id)
-                if (albumId != -1L) {
+                val route = if (song.isSpotifyTrack()) {
+                    Screen.AlbumDetail.spotifyRouteFor(song)
+                } else {
+                    playerViewModelState.value.resolveIndexedAlbumId(song.albumId, song.id)
+                        .takeIf { it != -1L }
+                        ?.let { Screen.AlbumDetail.createRoute(it) }
+                }
+                if (route != null) {
                     navController.navigateSafelyReplacing(
-                        route = Screen.AlbumDetail.createRoute(albumId),
+                        route = route,
                         patternToPop = Screen.AlbumDetail.route
                     )
                 }
