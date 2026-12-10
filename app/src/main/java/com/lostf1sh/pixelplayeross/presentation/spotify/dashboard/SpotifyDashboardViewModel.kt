@@ -8,6 +8,7 @@ import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackController
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncState
+import com.lostf1sh.pixelplayeross.data.spotify.toSong
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -94,7 +95,8 @@ class SpotifyDashboardViewModel @Inject constructor(
 
     /** Plays the open collection through Spotify, starting at [track]. */
     fun play(track: SpotifyTrackEntity) {
-        playbackController.play(tracks.value, track.position)
+        val shown = tracks.value
+        playbackController.play(shown.map { it.toSong() }, shown.indexOf(track).coerceAtLeast(0))
     }
 
     fun logout() {

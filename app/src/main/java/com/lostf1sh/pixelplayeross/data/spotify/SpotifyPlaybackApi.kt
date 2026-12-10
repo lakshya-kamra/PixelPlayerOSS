@@ -3,6 +3,7 @@ package com.lostf1sh.pixelplayeross.data.spotify
 import com.lostf1sh.pixelplayeross.data.network.spotify.SpotifyResponseParser
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyDevice
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPlaybackSnapshot
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTrack
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,6 +23,22 @@ interface SpotifyPlaybackCommands {
 
     /** Null when the account has nothing playing or paused anywhere. */
     suspend fun playbackState(): Result<SpotifyPlaybackSnapshot?>
+
+    /** Plays an album, playlist or artist by its address, in Spotify's own order. */
+    suspend fun playContext(deviceId: String, contextUri: String): Result<Unit>
+
+    suspend fun skipNext(): Result<Unit>
+    suspend fun skipPrevious(): Result<Unit>
+
+    /** [state] is Spotify's own word for it: `off`, `track` or `context`. */
+    suspend fun setRepeat(state: String): Result<Unit>
+    suspend fun setShuffle(enabled: Boolean): Result<Unit>
+
+    /** Lines [uri] up to play after the current track, ahead of what Spotify had next. */
+    suspend fun addToQueue(uri: String): Result<Unit>
+
+    /** The tracks Spotify will play after the current one, as far as it tells. */
+    suspend fun upcoming(): Result<List<SpotifyTrack>>
 }
 
 /**
@@ -67,6 +84,31 @@ class SpotifyPlaybackApi @Inject constructor(
 
     override suspend fun playbackState(): Result<SpotifyPlaybackSnapshot?> =
         repository.authorizedRequest("GET", playerUrl).map(SpotifyResponseParser::parsePlaybackSnapshot)
+
+    override suspend fun playContext(deviceId: String, contextUri: String): Result<Unit> =
+        repository.authorizedRequest(
+            "PUT",
+            url("/play", "device_id" to deviceId),
+            JSONObject().put("context_uri", contextUri)
+        ).map { }
+
+    override suspend fun skipNext(): Result<Unit> =
+        repository.authorizedRequest("POST", url("/next")).map { }
+
+    override suspend fun skipPrevious(): Result<Unit> =
+        repository.authorizedRequest("POST", url("/previous")).map { }
+
+    override suspend fun setRepeat(state: String): Result<Unit> =
+        repository.authorizedRequest("PUT", url("/repeat", "state" to state)).map { }
+
+    override suspend fun setShuffle(enabled: Boolean): Result<Unit> =
+        repository.authorizedRequest("PUT", url("/shuffle", "state" to enabled.toString())).map { }
+
+    override suspend fun addToQueue(uri: String): Result<Unit> =
+        repository.authorizedRequest("POST", url("/queue", "uri" to uri)).map { }
+
+    override suspend fun upcoming(): Result<List<SpotifyTrack>> =
+        repository.authorizedRequest("GET", url("/queue")).map(SpotifyResponseParser::parseUpcomingQueue)
 }
 
 /** Why Spotify playback could not start or carry on, for the UI to explain. */

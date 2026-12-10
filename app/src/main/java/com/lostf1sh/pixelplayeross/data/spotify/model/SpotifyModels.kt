@@ -72,5 +72,41 @@ data class SpotifyPlaybackSnapshot(
     val progressMs: Long,
     val trackUri: String?,
     val durationMs: Long,
-    val deviceId: String?
+    val deviceId: String?,
+    val shuffle: Boolean = false,
+    /** Spotify's own repeat setting: `off`, `track` or `context`. */
+    val repeatState: String = "off",
+    /** The playing track in full, or null for anything that is not a music track. */
+    val track: SpotifyTrack? = null
 )
+
+data class SpotifyAlbum(
+    val id: String,
+    val uri: String,
+    val name: String,
+    val artist: String,
+    val imageUrl: String?,
+    val year: Int,
+    val totalTracks: Int,
+    /** Spotify's label: `album`, `single` or `compilation`. */
+    val albumType: String?
+)
+
+data class SpotifyArtist(
+    val id: String,
+    val uri: String,
+    val name: String,
+    val imageUrl: String?,
+    val genres: List<String>
+)
+
+/** One page of `GET /search`, split by the kind of thing found. */
+data class SpotifySearchResults(
+    val tracks: List<SpotifyTrack> = emptyList(),
+    val albums: List<SpotifyAlbum> = emptyList(),
+    val artists: List<SpotifyArtist> = emptyList(),
+    val playlists: List<SpotifyPlaylist> = emptyList()
+) {
+    val isEmpty: Boolean
+        get() = tracks.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
+}

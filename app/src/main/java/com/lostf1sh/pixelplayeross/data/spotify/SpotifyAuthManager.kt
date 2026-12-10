@@ -99,6 +99,16 @@ class SpotifyAuthManager @Inject constructor(
             return granted.containsAll(SpotifyAuthConfig.PLAYBACK_SCOPES)
         }
 
+    /**
+     * Whether the sign-in may like songs and edit playlists. Sign-ins made while the app only
+     * read the library were not granted that and have to be redone.
+     */
+    val hasLibraryEditScopes: Boolean
+        get() {
+            val granted = prefs.getString(KEY_GRANTED_SCOPE, null)?.split(' ')?.toSet().orEmpty()
+            return granted.containsAll(SpotifyAuthConfig.LIBRARY_EDIT_SCOPES)
+        }
+
     var lastFullSyncTime: Long
         get() = prefs.getLong(KEY_LAST_FULL_SYNC, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_FULL_SYNC, value).apply()

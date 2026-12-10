@@ -41,8 +41,19 @@ class SpotifyAuthConfigTest {
         assertThat(url.queryParameter("scope"))
             .isEqualTo(
                 "user-library-read playlist-read-private playlist-read-collaborative " +
-                    "user-read-playback-state user-modify-playback-state"
+                    "user-read-playback-state user-modify-playback-state " +
+                    "user-library-modify playlist-modify-private playlist-modify-public"
             )
+    }
+
+    @Test
+    fun `sign-in asks for what liking songs and editing playlists need`() {
+        assertThat(SpotifyAuthConfig.SCOPES).containsAtLeastElementsIn(SpotifyAuthConfig.LIBRARY_EDIT_SCOPES)
+        assertThat(SpotifyAuthConfig.LIBRARY_EDIT_SCOPES).containsExactly(
+            "user-library-modify",
+            "playlist-modify-private",
+            "playlist-modify-public"
+        )
     }
 
     @Test

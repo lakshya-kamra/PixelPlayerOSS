@@ -31,12 +31,19 @@ object SpotifyAuthConfig {
         "user-modify-playback-state"
     )
 
-    /** Saved tracks, the user's private and collaborative playlists, and playback control. */
+    /** Liking and unliking songs, and creating, editing and deleting the user's playlists. */
+    val LIBRARY_EDIT_SCOPES = listOf(
+        "user-library-modify",
+        "playlist-modify-private",
+        "playlist-modify-public"
+    )
+
+    /** Saved tracks, the user's private and collaborative playlists, playback control, edits. */
     val SCOPES = listOf(
         "user-library-read",
         "playlist-read-private",
         "playlist-read-collaborative"
-    ) + PLAYBACK_SCOPES
+    ) + PLAYBACK_SCOPES + LIBRARY_EDIT_SCOPES
 
     private const val VERIFIER_CHARS =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"

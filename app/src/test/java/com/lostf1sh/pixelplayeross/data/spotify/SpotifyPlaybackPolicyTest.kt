@@ -94,22 +94,33 @@ class SpotifyPlaybackPolicyTest {
     }
 
     @Test
-    fun `the tapped track keeps its place after windowing`() {
-        val window = windowSpotifyTracks((0 until 500).map { track(it) }, position = 300)
+    fun `every song Spotify can play is queued and the tapped one keeps its place`() {
+        val songs = (0 until 500).map { "spotify:track:id$it" }
 
-        assertThat(window?.tracks?.size).isEqualTo(100)
-        assertThat(window?.tracks?.get(window.startIndex)?.position).isEqualTo(300)
+        val selection = selectSpotifyPlayable(songs, tappedIndex = 300) { isSpotifyTrackUri(it) }
+
+        assertThat(selection?.items).hasSize(500)
+        assertThat(selection?.items?.get(selection.startIndex)).isEqualTo("spotify:track:id300")
     }
 
     @Test
     fun `local files are left out and a tapped one starts at the next playable track`() {
-        val tracks = listOf(track(0), track(1, local = true), track(2), track(3))
+        val songs = listOf(track(0), track(1, local = true), track(2), track(3)).map { it.uri }
 
-        val window = windowSpotifyTracks(tracks, position = 1)
+        val afterLocal = selectSpotifyPlayable(songs, tappedIndex = 2) { isSpotifyTrackUri(it) }
+        val onLocal = selectSpotifyPlayable(songs, tappedIndex = 1) { isSpotifyTrackUri(it) }
 
-        assertThat(window?.tracks?.map { it.position }).containsExactly(0, 2, 3).inOrder()
-        assertThat(window?.tracks?.get(window.startIndex)?.position).isEqualTo(2)
-        assertThat(windowSpotifyTracks(listOf(track(0, local = true)), position = 0)).isNull()
+        assertThat(afterLocal?.items).containsExactly(track(0).uri, track(2).uri, track(3).uri).inOrder()
+        assertThat(afterLocal?.items?.get(afterLocal.startIndex)).isEqualTo(track(2).uri)
+        assertThat(onLocal?.items?.get(onLocal.startIndex)).isEqualTo(track(2).uri)
+    }
+
+    @Test
+    fun `a list with nothing Spotify can play selects nothing`() {
+        val songs = listOf(track(0, local = true).uri, "content://media/external/audio/media/7")
+
+        assertThat(selectSpotifyPlayable(songs, tappedIndex = 0) { isSpotifyTrackUri(it) }).isNull()
+        assertThat(selectSpotifyPlayable(emptyList<String>(), tappedIndex = 0) { true }).isNull()
     }
 
     @Test

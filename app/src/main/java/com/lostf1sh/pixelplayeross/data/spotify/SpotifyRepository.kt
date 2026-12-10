@@ -39,7 +39,7 @@ class SpotifyRepository @Inject constructor(
     private val auth: SpotifyAuthManager,
     private val dao: SpotifyDao,
     @AppScope private val appScope: CoroutineScope
-) {
+) : SpotifySession {
     private companion object {
         private const val TAG = "SpotifyRepo"
         private const val PAGE_SIZE = 50
@@ -52,9 +52,11 @@ class SpotifyRepository @Inject constructor(
 
     val isLoggedInFlow: StateFlow<Boolean> = auth.isLoggedInFlow
     val isLoggedIn: Boolean get() = auth.isLoggedIn
-    val displayName: String? get() = auth.displayName
+    override val displayName: String? get() = auth.displayName
+    override val userId: String? get() = auth.userId
     val savedClientId: String? get() = auth.clientId
     val hasPlaybackScopes: Boolean get() = auth.hasPlaybackScopes
+    override val hasLibraryEditScopes: Boolean get() = auth.hasLibraryEditScopes
 
     val isSyncDue: Boolean
         get() = isSpotifySyncDue(auth.lastFullSyncTime, System.currentTimeMillis())
@@ -302,10 +304,10 @@ class SpotifyRepository @Inject constructor(
      * Any Web API call with the stored sign-in; see [authorizedGet] for how rejected tokens and
      * rate limits are handled. Replies without a body come back as an empty object.
      */
-    internal suspend fun authorizedRequest(
+    override suspend fun authorizedRequest(
         method: String,
         url: String,
-        jsonBody: JSONObject? = null
+        jsonBody: JSONObject?
     ): Result<JSONObject> {
         var token = auth.getAccessToken().getOrElse { return Result.failure(it) }
         var tokenRefreshed = false

@@ -29,6 +29,52 @@ interface SpotifyDao {
     @Query("DELETE FROM spotify_tracks WHERE collection_id = :collectionId")
     suspend fun deleteTracks(collectionId: String)
 
+    /** URIs of every track in a collection, for telling at a glance whether a track is in it. */
+    @Query("SELECT uri FROM spotify_tracks WHERE collection_id = :collectionId")
+    fun getTrackUris(collectionId: String): Flow<List<String>>
+
+    @Query("SELECT COUNT(*) FROM spotify_tracks WHERE collection_id = :collectionId AND uri = :uri")
+    suspend fun countTrack(collectionId: String, uri: String): Int
+
+    @Query("SELECT * FROM spotify_tracks WHERE collection_id = :collectionId AND uri = :uri ORDER BY position ASC")
+    suspend fun getTracksByUri(collectionId: String, uri: String): List<SpotifyTrackEntity>
+
+    @Query("SELECT MIN(position) FROM spotify_tracks WHERE collection_id = :collectionId")
+    suspend fun getMinPosition(collectionId: String): Int?
+
+    @Query("SELECT MAX(position) FROM spotify_tracks WHERE collection_id = :collectionId")
+    suspend fun getMaxPosition(collectionId: String): Int?
+
+    /** Removes every occurrence of a track from a collection, as Spotify's own removal does. */
+    @Query("DELETE FROM spotify_tracks WHERE collection_id = :collectionId AND uri = :uri")
+    suspend fun deleteTrackByUri(collectionId: String, uri: String)
+
+    /**
+     * Records a change this app made to a playlist. With a [snapshotId] the cached tracks count
+     * as current; without one they are marked stale, so the next sync fetches them again.
+     */
+    @Query(
+        "UPDATE spotify_playlists SET track_count = :trackCount, " +
+            "snapshot_id = COALESCE(:snapshotId, snapshot_id), synced_snapshot_id = :snapshotId " +
+            "WHERE id = :playlistId"
+    )
+    suspend fun updatePlaylistContents(playlistId: String, trackCount: Int, snapshotId: String?)
+
+    @Query("UPDATE spotify_playlists SET name = :name WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: String, name: String)
+
+    @Query("SELECT MIN(sort_index) FROM spotify_playlists")
+    suspend fun getMinPlaylistSortIndex(): Int?
+
+    @Query("SELECT * FROM spotify_playlists WHERE id = :playlistId LIMIT 1")
+    suspend fun getPlaylistOnce(playlistId: String): SpotifyPlaylistEntity?
+
+    @Transaction
+    suspend fun deletePlaylistWithTracks(playlistId: String) {
+        deleteTracks(playlistId)
+        deletePlaylist(playlistId)
+    }
+
     /**
      * Atomically swaps a collection's cached tracks, so a sync that dies halfway leaves the
      * previous copy in place instead of a truncated one.

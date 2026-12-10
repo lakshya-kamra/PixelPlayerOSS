@@ -14,6 +14,7 @@ import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyQueueItem
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyDevice
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyPlaybackSnapshot
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,6 +61,40 @@ class SpotifyRemotePlayerTest {
         }
 
         override suspend fun playbackState(): Result<SpotifyPlaybackSnapshot?> = Result.success(snapshot)
+
+        @Volatile var upcomingTracks: List<SpotifyTrack> = emptyList()
+
+        override suspend fun playContext(deviceId: String, contextUri: String): Result<Unit> {
+            calls += "playContext:$deviceId:$contextUri"
+            return Result.success(Unit)
+        }
+
+        override suspend fun skipNext(): Result<Unit> {
+            calls += "next"
+            return Result.success(Unit)
+        }
+
+        override suspend fun skipPrevious(): Result<Unit> {
+            calls += "previous"
+            return Result.success(Unit)
+        }
+
+        override suspend fun setRepeat(state: String): Result<Unit> {
+            calls += "repeat:$state"
+            return Result.success(Unit)
+        }
+
+        override suspend fun setShuffle(enabled: Boolean): Result<Unit> {
+            calls += "shuffle:$enabled"
+            return Result.success(Unit)
+        }
+
+        override suspend fun addToQueue(uri: String): Result<Unit> {
+            calls += "queue:$uri"
+            return Result.success(Unit)
+        }
+
+        override suspend fun upcoming(): Result<List<SpotifyTrack>> = Result.success(upcomingTracks)
     }
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()

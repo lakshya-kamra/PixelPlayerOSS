@@ -133,9 +133,7 @@ class SpotifyApiService @Inject constructor(
                     when {
                         // Player commands answer 204, or 200 with a body that is not always JSON.
                         response.isSuccessful -> SpotifyApiResult.Success(
-                            body.takeIf { it.isNotBlank() }
-                                ?.let { runCatching { JSONObject(it) }.getOrNull() }
-                                ?: JSONObject()
+                            SpotifyResponseParser.parseResponseBody(body)
                         )
                         response.code == 401 -> SpotifyApiResult.Unauthorized
                         response.code == 403 -> SpotifyApiResult.Forbidden(

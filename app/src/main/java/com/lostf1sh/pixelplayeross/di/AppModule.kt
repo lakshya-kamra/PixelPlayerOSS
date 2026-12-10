@@ -219,6 +219,12 @@ object AppModule {
 
     @Singleton
     @Provides
+    fun provideSpotifySession(
+        repository: com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
+    ): com.lostf1sh.pixelplayeross.data.spotify.SpotifySession = repository
+
+    @Singleton
+    @Provides
     fun provideListenBrainzDao(database: PixelPlayerDatabase): ListenBrainzDao {
         return database.listenBrainzDao()
     }

@@ -416,7 +416,10 @@ class MusicService : MediaSessionService() {
             spotifyWatchedEnginePlayer = enginePlayer
             publishMediaSessionPlayer(player, "Spotify playback took over the MediaSession.")
         }
-        player.startQueue(request.items, request.startIndex)
+        when (request) {
+            is SpotifyPlayRequest.Queue -> player.startQueue(request.items, request.startIndex)
+            is SpotifyPlayRequest.Context -> player.startContext(request.contextUri)
+        }
     }
 
     private fun returnSessionToEngine(logMessage: String) {
