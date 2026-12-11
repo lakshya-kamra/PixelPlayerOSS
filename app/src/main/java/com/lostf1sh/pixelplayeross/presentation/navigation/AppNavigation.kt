@@ -696,6 +696,8 @@ fun AppNavigation(
             ) {
                 ScreenWrapper(navController = navController, playerViewModel = playerViewModel) {
                     com.lostf1sh.pixelplayeross.presentation.spotify.dashboard.SpotifyDashboardScreen(
+                        playerViewModel = playerViewModel,
+                        navController = navController,
                         onBack = { navController.popBackStack() }
                     )
                 }

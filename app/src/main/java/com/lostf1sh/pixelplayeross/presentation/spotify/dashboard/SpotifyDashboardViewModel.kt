@@ -11,7 +11,6 @@ import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySyncState
 import com.lostf1sh.pixelplayeross.data.spotify.toSong
-import com.lostf1sh.pixelplayeross.data.spotify.toTrack
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -168,12 +167,6 @@ class SpotifyDashboardViewModel @Inject constructor(
     fun removeFromPlaylist(playlistId: String, uri: String) {
         launchEdit("removeFromPlaylist:$playlistId:$uri") {
             editor.removeFromPlaylist(playlistId, uri)
-        }
-    }
-
-    fun unlike(track: SpotifyTrackEntity) {
-        launchEdit("unlike:${track.uri}") {
-            editor.setLiked(track.toTrack(), liked = false)
         }
     }
 

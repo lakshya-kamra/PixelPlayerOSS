@@ -74,7 +74,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.navigation.NavController
 import com.lostf1sh.pixelplayeross.R
+import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.data.spotify.toSong
+import com.lostf1sh.pixelplayeross.presentation.components.PlaylistBottomSheet
+import com.lostf1sh.pixelplayeross.presentation.components.SongInfoBottomSheet
+import com.lostf1sh.pixelplayeross.presentation.components.rememberSwipeToQueue
+import com.lostf1sh.pixelplayeross.presentation.components.subcomps.EnhancedSongListItem
+import com.lostf1sh.pixelplayeross.presentation.navigation.Screen
+import com.lostf1sh.pixelplayeross.presentation.navigation.navigateSafely
+import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
+import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlaylistViewModel
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.lostf1sh.pixelplayeross.data.database.SpotifyPlaylistEntity
 import com.lostf1sh.pixelplayeross.data.database.SpotifyTrackEntity
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
@@ -94,7 +113,10 @@ import racra.compose.smooth_corner_rect_library.AbsoluteSmoothCornerShape
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpotifyDashboardScreen(
+    playerViewModel: PlayerViewModel,
+    navController: NavController,
     viewModel: SpotifyDashboardViewModel = hiltViewModel(),
+    playlistViewModel: PlaylistViewModel = hiltViewModel(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -108,12 +130,30 @@ fun SpotifyDashboardScreen(
     val editMessage by viewModel.editMessage.collectAsStateWithLifecycle()
     val editBusyKeys by viewModel.editBusyKeys.collectAsStateWithLifecycle()
 
+    val currentSongId by remember(playerViewModel.stablePlayerState) {
+        playerViewModel.stablePlayerState.map { it.currentSong?.id }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val isPlaying by remember(playerViewModel.stablePlayerState) {
+        playerViewModel.stablePlayerState.map { it.isPlaying }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val favoriteSongIds by playerViewModel.favoriteSongIds.collectAsStateWithLifecycle()
+    val selectedSongForInfo by playerViewModel.selectedSongForInfo.collectAsStateWithLifecycle()
+    val playlistUiState by playlistViewModel.uiState.collectAsStateWithLifecycle()
+    val swipeToQueue = rememberSwipeToQueue(playerViewModel)
+    val bottomBarHeightDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     // Disconnecting, here or from Accounts, leaves nothing for this screen to show.
     LaunchedEffect(isLoggedIn) {
         if (!isLoggedIn) onBack()
     }
 
     BackHandler(enabled = openCollection != null) { viewModel.closeCollection() }
+
+    // As on the app's own playlist screen: a mode in which each song shows a remove button.
+    var isRemoveModeEnabled by remember(openCollection) { mutableStateOf(false) }
+    BackHandler(enabled = isRemoveModeEnabled) { isRemoveModeEnabled = false }
+    var showSongInfoBottomSheet by remember { mutableStateOf(false) }
+    var showPlaylistBottomSheet by remember { mutableStateOf(false) }
 
     // Shown as a card at the top: the app's floating navigation bar covers the bottom of the
     // screen, where a snackbar would sit.
@@ -191,6 +231,23 @@ fun SpotifyDashboardScreen(
                                 expanded = playlistMenuExpanded,
                                 onDismissRequest = { playlistMenuExpanded = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (isRemoveModeEnabled) R.string.spotify_playlist_remove_done
+                                                else R.string.spotify_playlist_remove_songs
+                                            )
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        playlistMenuExpanded = false
+                                        isRemoveModeEnabled = !isRemoveModeEnabled
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.spotify_playlist_rename)) },
                                     leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
@@ -279,7 +336,14 @@ fun SpotifyDashboardScreen(
                         playbackProblem = null
                         viewModel.play(track)
                     },
-                    onUnlike = viewModel::unlike,
+                    currentSongId = currentSongId,
+                    isPlaying = isPlaying,
+                    isRemoveMode = isRemoveModeEnabled && ownedPlaylist != null,
+                    onSongMenu = { song ->
+                        playerViewModel.selectSongForInfo(song)
+                        showSongInfoBottomSheet = true
+                    },
+                    onSwipeToQueue = swipeToQueue,
                     onRemoveFromPlaylist = { track ->
                         if (collection is SpotifyCollection.Playlist) {
                             viewModel.removeFromPlaylist(collection.id, track.uri)
@@ -322,6 +386,77 @@ fun SpotifyDashboardScreen(
             },
             onDismiss = { showDeletePlaylistDialog = false }
         )
+    }
+
+    // The same song menu and add-to-playlist sheet as on every other list of songs.
+    val songForInfo = selectedSongForInfo
+    if (showSongInfoBottomSheet && songForInfo != null) {
+        SongInfoBottomSheet(
+            song = songForInfo,
+            isFavorite = favoriteSongIds.contains(songForInfo.id),
+            onToggleFavorite = { playerViewModel.toggleFavoriteSpecificSong(songForInfo) },
+            onDismiss = {
+                showSongInfoBottomSheet = false
+                showPlaylistBottomSheet = false
+            },
+            onPlaySong = {
+                tracks.firstOrNull { it.uri == songForInfo.id }?.let { track ->
+                    playbackProblem = null
+                    viewModel.play(track)
+                }
+                showSongInfoBottomSheet = false
+            },
+            onAddToQueue = {
+                playerViewModel.addSongToQueue(songForInfo)
+                showSongInfoBottomSheet = false
+            },
+            onAddNextToQueue = {
+                playerViewModel.addSongNextToQueue(songForInfo)
+                showSongInfoBottomSheet = false
+            },
+            onAddToPlayList = { showPlaylistBottomSheet = true },
+            onDeleteFromDevice = playerViewModel::deleteFromDevice,
+            onNavigateToAlbum = {
+                navController.navigateSafely(Screen.AlbumDetail.routeFor(songForInfo))
+                showSongInfoBottomSheet = false
+            },
+            onNavigateToArtist = {
+                navController.navigateSafely(Screen.ArtistDetail.routeFor(songForInfo))
+                showSongInfoBottomSheet = false
+            },
+            onNavigateToGenre = { showSongInfoBottomSheet = false },
+            onEditSong = { newTitle, newArtist, newAlbum, newAlbumArtist, newComposer, newGenre, newLyrics,
+                           newTrackNumber, newDiscNumber, replayGainTrackGainDb, replayGainAlbumGainDb,
+                           coverArtUpdate, customMetadataChanges ->
+                playerViewModel.editSongMetadata(
+                    songForInfo,
+                    newTitle,
+                    newArtist,
+                    newAlbum,
+                    newAlbumArtist,
+                    newComposer,
+                    newGenre,
+                    newLyrics,
+                    newTrackNumber,
+                    newDiscNumber,
+                    replayGainTrackGainDb,
+                    replayGainAlbumGainDb,
+                    coverArtUpdate,
+                    customMetadataChanges
+                )
+            },
+            removeFromListTrigger = {}
+        )
+
+        if (showPlaylistBottomSheet) {
+            PlaylistBottomSheet(
+                playlistUiState = playlistUiState,
+                songs = persistentListOf(songForInfo),
+                onDismiss = { showPlaylistBottomSheet = false },
+                bottomBarHeight = bottomBarHeightDp,
+                playerViewModel = playerViewModel,
+            )
+        }
     }
 }
 
@@ -742,7 +877,11 @@ private fun CollectionTracks(
     onPlayFromStart: () -> Unit,
     onShuffle: () -> Unit,
     onOpenTrack: (SpotifyTrackEntity) -> Unit,
-    onUnlike: (SpotifyTrackEntity) -> Unit,
+    currentSongId: String?,
+    isPlaying: Boolean,
+    isRemoveMode: Boolean,
+    onSongMenu: (Song) -> Unit,
+    onSwipeToQueue: ((Song) -> Unit)?,
     onRemoveFromPlaylist: (SpotifyTrackEntity) -> Unit,
     cardShape: AbsoluteSmoothCornerShape,
     paddingValues: PaddingValues
@@ -752,7 +891,7 @@ private fun CollectionTracks(
             .fillMaxSize()
             .padding(paddingValues),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 168.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (tracks.isNotEmpty()) {
             item(key = "playback-actions") {
@@ -888,108 +1027,34 @@ private fun CollectionTracks(
         }
 
         items(tracks, key = { it.position }) { track ->
-            TrackRow(
-                track = track,
-                isLikedSongs = collection is SpotifyCollection.LikedSongs,
-                isOwnedPlaylist = isOwnedPlaylist,
-                isBusy = when {
-                    collection is SpotifyCollection.LikedSongs -> busyKeys.contains("unlike:${track.uri}")
-                    collection is SpotifyCollection.Playlist -> busyKeys.contains("removeFromPlaylist:${collection.id}:${track.uri}")
-                    else -> false
-                },
-                onClick = { onOpenTrack(track) },
-                onUnlike = { onUnlike(track) },
-                onRemoveFromPlaylist = { onRemoveFromPlaylist(track) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun TrackRow(
-    track: SpotifyTrackEntity,
-    isLikedSongs: Boolean,
-    isOwnedPlaylist: Boolean,
-    isBusy: Boolean,
-    onClick: () -> Unit,
-    onUnlike: () -> Unit,
-    onRemoveFromPlaylist: () -> Unit
-) {
-    val rowShape = RoundedCornerShape(14.dp)
-    var menuExpanded by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(rowShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SmartImage(
-            model = track.imageUrl,
-            contentDescription = null,
-            modifier = Modifier.size(46.dp),
-            shape = RoundedCornerShape(10.dp)
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontFamily = RoundedSans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = RoundedSans,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = formatDuration(track.duration),
-            style = MaterialTheme.typography.labelMedium,
-            fontFamily = RoundedSans,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (isLikedSongs) {
-            IconButton(onClick = onUnlike, enabled = !isBusy) {
-                Icon(
-                    imageVector = Icons.Rounded.Favorite,
-                    contentDescription = stringResource(R.string.spotify_playlist_unlike),
-                    tint = MaterialTheme.colorScheme.primary
+            // The app's own song row, so playing, queueing, liking and the song menu work here
+            // as they do everywhere else.
+            val song = remember(track) { track.toSong() }
+            val isCurrentSong = currentSongId == song.id
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                EnhancedSongListItem(
+                    modifier = Modifier.weight(1f),
+                    song = song,
+                    isPlaying = isCurrentSong && isPlaying,
+                    isCurrentSong = isCurrentSong,
+                    showMoreOptionsButton = !isRemoveMode,
+                    onSwipeToQueue = onSwipeToQueue?.takeUnless { isRemoveMode }?.let { queue -> { queue(song) } },
+                    onMoreOptionsClick = onSongMenu,
+                    onClick = { onOpenTrack(track) }
                 )
-            }
-        } else if (isOwnedPlaylist) {
-            Box {
-                IconButton(onClick = { menuExpanded = true }, enabled = !isBusy) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = stringResource(R.string.spotify_playlist_more_options)
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.spotify_playlist_remove_song)) },
-                        onClick = {
-                            menuExpanded = false
-                            onRemoveFromPlaylist()
-                        }
-                    )
+                AnimatedVisibility(visible = isRemoveMode) {
+                    FilledTonalIconButton(
+                        onClick = { onRemoveFromPlaylist(track) },
+                        enabled = !busyKeys.contains("removeFromPlaylist:${collection.id}:${track.uri}"),
+                        modifier = Modifier.padding(start = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.RemoveCircleOutline,
+                            contentDescription = stringResource(R.string.spotify_playlist_remove_song)
+                        )
+                    }
                 }
             }
         }
     }
-}
-
-private fun formatDuration(durationMs: Long): String {
-    val totalSeconds = durationMs / 1000
-    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
