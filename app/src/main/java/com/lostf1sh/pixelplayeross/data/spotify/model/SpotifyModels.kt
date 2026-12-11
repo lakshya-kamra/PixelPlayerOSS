@@ -31,7 +31,9 @@ data class SpotifyTrack(
     /** Epoch millis the track was saved or added to the playlist, 0 if Spotify did not say. */
     val addedAt: Long,
     val isLocal: Boolean,
-    val isPlayable: Boolean
+    val isPlayable: Boolean,
+    /** The first credited artist, where Spotify named one by id. Not kept in the cache. */
+    val artistId: String? = null
 )
 
 data class SpotifyPlaylist(
@@ -105,8 +107,19 @@ data class SpotifySearchResults(
     val tracks: List<SpotifyTrack> = emptyList(),
     val albums: List<SpotifyAlbum> = emptyList(),
     val artists: List<SpotifyArtist> = emptyList(),
-    val playlists: List<SpotifyPlaylist> = emptyList()
+    val playlists: List<SpotifyPlaylist> = emptyList(),
+    /** Whether Spotify has another page of any of these types. */
+    val hasMore: Boolean = false
 ) {
     val isEmpty: Boolean
         get() = tracks.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
+
+    /** These results followed by the [next] page's, with nothing listed twice. */
+    operator fun plus(next: SpotifySearchResults): SpotifySearchResults = SpotifySearchResults(
+        tracks = (tracks + next.tracks).distinctBy { it.uri },
+        albums = (albums + next.albums).distinctBy { it.id },
+        artists = (artists + next.artists).distinctBy { it.id },
+        playlists = (playlists + next.playlists).distinctBy { it.id },
+        hasMore = next.hasMore
+    )
 }

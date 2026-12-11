@@ -55,6 +55,8 @@ object SpotifyEndpoints {
 
     fun album(id: String): String = base().addPathSegment("albums").addPathSegment(id).build().toString()
 
+    fun track(id: String): String = base().addPathSegment("tracks").addPathSegment(id).build().toString()
+
     fun albumTracks(id: String): String =
         base().addPathSegment("albums").addPathSegment(id).addPathSegment("tracks")
             .addQueryParameter("limit", PAGE_SIZE.toString())

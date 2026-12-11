@@ -40,6 +40,15 @@ class SpotifyCatalog @Inject constructor(
             SpotifyResponseParser.parseAlbum(json) ?: throw SpotifyNotFoundException(null)
         }
 
+    /**
+     * One track, with the album and artist it belongs to. A song the app holds only by its
+     * URI, such as one restored from the play history, does not say which those are.
+     */
+    suspend fun track(id: String): Result<SpotifyTrack> =
+        session.authorizedRequest("GET", SpotifyEndpoints.track(id)).mapCatching { json ->
+            SpotifyResponseParser.parseTrack(json) ?: throw SpotifyNotFoundException(null)
+        }
+
     /** Every track of [album], in album order. */
     suspend fun albumTracks(album: SpotifyAlbum): Result<List<SpotifyTrack>> =
         allPages(SpotifyEndpoints.albumTracks(album.id)) { json ->

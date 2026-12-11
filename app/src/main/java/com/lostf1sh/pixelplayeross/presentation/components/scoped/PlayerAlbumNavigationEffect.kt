@@ -30,12 +30,13 @@ internal fun PlayerAlbumNavigationEffect(
         }
     }
     LaunchedEffect(navController) {
-        playerViewModel.spotifyAlbumNavigationRequests.collectLatest { spotifyAlbumId ->
+        playerViewModel.spotifyAlbumNavigationRequests.collectLatest { trackUri ->
+            val route = Screen.AlbumDetail.spotifyRouteForTrack(trackUri) ?: return@collectLatest
             sheetMotionController.snapCollapsed(latestSheetCollapsedTargetY)
             playerViewModel.collapsePlayerSheet()
 
             navController.navigateSafelyReplacing(
-                route = Screen.AlbumDetail.createSpotifyRoute(spotifyAlbumId),
+                route = route,
                 patternToPop = Screen.AlbumDetail.route
             )
         }

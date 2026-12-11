@@ -6,6 +6,8 @@ import com.lostf1sh.pixelplayeross.data.spotify.SpotifyApiException
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyAlbum
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyArtist
+import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyTrack
+import com.lostf1sh.pixelplayeross.presentation.navigation.Screen
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -75,6 +77,38 @@ class SpotifyArtistViewModelTest {
         viewModel.retry()
 
         assertThat(viewModel.uiState.value).isInstanceOf(SpotifyArtistUiState.Loaded::class.java)
+    }
+
+    @Test
+    fun `an artist reached from a song is found through that song`() {
+        coEvery { catalog.track("t1") } returns Result.success(
+            SpotifyTrack(
+                id = "t1",
+                uri = "spotify:track:t1",
+                title = "Song",
+                artist = "The Artist",
+                album = "Album",
+                albumId = "al1",
+                imageUrl = null,
+                durationMs = 1000,
+                trackNumber = 1,
+                discNumber = 1,
+                year = 2020,
+                addedAt = 0L,
+                isLocal = false,
+                isPlayable = true,
+                artistId = "ar1"
+            )
+        )
+        coEvery { catalog.artist("ar1") } returns Result.success(artist)
+        coEvery { catalog.artistAlbums("ar1") } returns Result.success(listOf(album("a")))
+        val argument = Screen.SpotifyArtist.createRouteForTrack("spotify:track:t1").substringAfter("spotify_artist/")
+
+        val viewModel = SpotifyArtistViewModel(catalog).apply { load(argument) }
+
+        val state = viewModel.uiState.value as SpotifyArtistUiState.Loaded
+        assertThat(state.artist.name).isEqualTo("The Artist")
+        assertThat(state.albums.map { it.id }).containsExactly("a")
     }
 
     @Test

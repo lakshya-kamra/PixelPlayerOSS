@@ -56,9 +56,48 @@ class AlbumRouteTest {
     }
 
     @Test
-    fun `a Spotify song whose album is unknown falls back to the song's own album id`() {
+    fun `a Spotify song whose album is not known leads to a route that names the song`() {
         val song = spotifyTrack("routeTestUnknown", albumId = null).toSong()
 
-        assertThat(Screen.AlbumDetail.routeFor(song)).isEqualTo(Screen.AlbumDetail.createRoute(song.albumId))
+        val route = Screen.AlbumDetail.routeFor(song)
+        val argument = route.substringAfter("album_detail/")
+
+        assertThat(route).isEqualTo(Screen.AlbumDetail.createSpotifyTrackRoute("routeTestUnknown"))
+        assertThat(Screen.AlbumDetail.spotifyTrackId(argument)).isEqualTo("routeTestUnknown")
+        assertThat(Screen.AlbumDetail.spotifyAlbumId(argument)).isNull()
+    }
+
+    @Test
+    fun `an album route is not taken for a track route`() {
+        val spotifyAlbum = Screen.AlbumDetail.createSpotifyRoute("al7").substringAfter("album_detail/")
+        val libraryAlbum = Screen.AlbumDetail.createRoute(42L).substringAfter("album_detail/")
+
+        assertThat(Screen.AlbumDetail.spotifyTrackId(spotifyAlbum)).isNull()
+        assertThat(Screen.AlbumDetail.spotifyTrackId(libraryAlbum)).isNull()
+    }
+
+    @Test
+    fun `a Spotify song leads to Spotify's page for its artist, found from the song`() {
+        val song = spotifyTrack("artistRouteTest", albumId = "al7").toSong()
+
+        val route = Screen.ArtistDetail.routeFor(song)
+
+        assertThat(route).startsWith("spotify_artist/")
+        assertThat(Screen.SpotifyArtist.trackId(route.substringAfter("spotify_artist/")))
+            .isEqualTo("artistRouteTest")
+    }
+
+    @Test
+    fun `a library song leads to the library's page for its artist`() {
+        val song = spotifyTrack("x", albumId = null).toSong().copy(id = "12", artistId = 5L)
+
+        assertThat(Screen.ArtistDetail.routeFor(song)).isEqualTo(Screen.ArtistDetail.createRoute(5L))
+    }
+
+    @Test
+    fun `a plain Spotify artist id is not taken for a track`() {
+        val argument = Screen.SpotifyArtist.createRoute("0TnOYISbd1XYRBk9myaseg").substringAfter("spotify_artist/")
+
+        assertThat(Screen.SpotifyArtist.trackId(argument)).isNull()
     }
 }

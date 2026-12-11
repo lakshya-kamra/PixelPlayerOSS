@@ -264,6 +264,91 @@ class SearchStateHolderTest {
         owner.cancel()
     }
 
+    @Test
+    fun `more Spotify results are added under the ones already shown`() = runTest {
+        val first = spotifyTrack("first")
+        val second = spotifyTrack("second")
+        coEvery { spotifyCatalog.search("night", any(), 0) } returns
+            Result.success(SpotifySearchResults(tracks = listOf(first), hasMore = true))
+        // The next page repeats a track, as Spotify's pages sometimes do.
+        coEvery { spotifyCatalog.search("night", any(), 10) } returns
+            Result.success(SpotifySearchResults(tracks = listOf(first, second), hasMore = false))
+        val owner = ownerScope()
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, signedInSpotifyRepository)
+            .apply { initialize(owner) }
+        runCurrent()
+
+        holder.performSearch("night")
+        advanceTimeBy(SEARCH_SETTLE_MS)
+        runCurrent()
+        assertEquals(true, holder.canLoadMoreFromSpotify.value)
+
+        holder.loadMoreSpotifyResults()
+        runCurrent()
+
+        assertEquals(
+            nightSongs + nightAlbums + nightArtists + listOf(
+                SearchResultItem.SongItem(first.toSong()),
+                SearchResultItem.SongItem(second.toSong())
+            ),
+            holder.searchResults.value
+        )
+        assertEquals(false, holder.canLoadMoreFromSpotify.value)
+        assertEquals(false, holder.isLoadingMoreFromSpotify.value)
+        owner.cancel()
+    }
+
+    @Test
+    fun `a page that fails leaves the results and the offer of more as they were`() = runTest {
+        val first = spotifyTrack("first")
+        coEvery { spotifyCatalog.search("night", any(), 0) } returns
+            Result.success(SpotifySearchResults(tracks = listOf(first), hasMore = true))
+        coEvery { spotifyCatalog.search("night", any(), 10) } returns
+            Result.failure(IllegalStateException("Spotify is offline"))
+        val owner = ownerScope()
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, signedInSpotifyRepository)
+            .apply { initialize(owner) }
+        runCurrent()
+        holder.performSearch("night")
+        advanceTimeBy(SEARCH_SETTLE_MS)
+        runCurrent()
+
+        holder.loadMoreSpotifyResults()
+        runCurrent()
+
+        assertEquals(
+            nightSongs + nightAlbums + nightArtists + listOf(SearchResultItem.SongItem(first.toSong())),
+            holder.searchResults.value
+        )
+        assertEquals(true, holder.canLoadMoreFromSpotify.value)
+        assertEquals(false, holder.isLoadingMoreFromSpotify.value)
+        owner.cancel()
+    }
+
+    @Test
+    fun `a new search withdraws the offer of more from the previous one`() = runTest {
+        coEvery { spotifyCatalog.search("night", any(), 0) } returns
+            Result.success(SpotifySearchResults(tracks = listOf(spotifyTrack("first")), hasMore = true))
+        coEvery { spotifyCatalog.search("day", any(), any()) } returns Result.success(SpotifySearchResults())
+        val owner = ownerScope()
+        val holder = SearchStateHolder(musicRepository, spotifyCatalog, signedInSpotifyRepository)
+            .apply { initialize(owner) }
+        runCurrent()
+        holder.performSearch("night")
+        advanceTimeBy(SEARCH_SETTLE_MS)
+        runCurrent()
+
+        holder.performSearch("day")
+        assertEquals(false, holder.canLoadMoreFromSpotify.value)
+        holder.loadMoreSpotifyResults()
+        advanceTimeBy(SEARCH_SETTLE_MS)
+        runCurrent()
+
+        assertEquals(false, holder.canLoadMoreFromSpotify.value)
+        coVerify(exactly = 0) { spotifyCatalog.search(any(), any(), 10) }
+        owner.cancel()
+    }
+
     // Separate Job so each owner has its own identity, while still running on the test
     // dispatcher that runCurrent and advanceTimeBy drive.
     private fun TestScope.ownerScope(): CoroutineScope = CoroutineScope(coroutineContext + Job())

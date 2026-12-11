@@ -30,4 +30,15 @@ internal fun PlayerArtistNavigationEffect(
             )
         }
     }
+    LaunchedEffect(navController) {
+        playerViewModel.spotifyArtistNavigationRequests.collectLatest { trackUri ->
+            sheetMotionController.snapCollapsed(latestSheetCollapsedTargetY)
+            playerViewModel.collapsePlayerSheet()
+
+            navController.navigateSafelyReplacing(
+                route = Screen.SpotifyArtist.createRouteForTrack(trackUri),
+                patternToPop = Screen.SpotifyArtist.route
+            )
+        }
+    }
 }

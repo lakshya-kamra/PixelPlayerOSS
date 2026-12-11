@@ -434,14 +434,12 @@ class PlayerViewModelTest {
     }
 
     @Test
-    fun `album navigation from player leads a Spotify song to its Spotify album`() = runTest {
-        com.lostf1sh.pixelplayeross.data.spotify.SpotifyAlbumIds.remember("spotify:track:navTest", "alNav")
-
+    fun `album navigation from player asks for a Spotify song's album by the song`() = runTest {
         playerViewModel.spotifyAlbumNavigationRequests.test {
             playerViewModel.triggerAlbumNavigationFromPlayer(-1L, "spotify:track:navTest")
             advanceUntilIdle()
 
-            assertEquals("alNav", awaitItem())
+            assertEquals("spotify:track:navTest", awaitItem())
             cancelAndConsumeRemainingEvents()
         }
     }

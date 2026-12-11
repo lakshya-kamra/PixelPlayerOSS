@@ -317,6 +317,8 @@ fun SearchScreen(
     }
     val searchResults = searchUiState.searchResults
     val isSearchingSpotify by playerViewModel.isSearchingSpotify.collectAsStateWithLifecycle()
+    val canLoadMoreFromSpotify by playerViewModel.canLoadMoreFromSpotify.collectAsStateWithLifecycle()
+    val isLoadingMoreFromSpotify by playerViewModel.isLoadingMoreFromSpotify.collectAsStateWithLifecycle()
     val handleSongMoreOptionsClick: (Song) -> Unit = { song ->
         playerViewModel.selectSongForInfo(song)
         showSongInfoBottomSheet = true
@@ -679,7 +681,10 @@ fun SearchScreen(
                                             playlistSelectionState.toggleSelection(playlist)
                                         },
                                         onPlaylistSelectionToggle = playlistSelectionState::toggleSelection,
-                                        isSearchingSpotify = isSearchingSpotify
+                                        isSearchingSpotify = isSearchingSpotify,
+                                        canLoadMoreFromSpotify = canLoadMoreFromSpotify,
+                                        isLoadingMoreFromSpotify = isLoadingMoreFromSpotify,
+                                        onLoadMoreFromSpotify = playerViewModel::loadMoreSpotifyResults
                                     )
                                 }
                             }
@@ -756,7 +761,7 @@ fun SearchScreen(
                 },
                 onNavigateToArtist = {
                     navController.navigateSafelyReplacing(
-                        route = Screen.ArtistDetail.createRoute(currentSong.artistId),
+                        route = Screen.ArtistDetail.routeFor(currentSong),
                         patternToPop = Screen.ArtistDetail.route
                     )
                     showSongInfoBottomSheet = false
@@ -1213,7 +1218,10 @@ fun SearchResultsList(
     getPlaylistSelectionIndex: (String) -> Int? = { null },
     onPlaylistLongPress: (Playlist) -> Unit = {},
     onPlaylistSelectionToggle: (Playlist) -> Unit = {},
-    isSearchingSpotify: Boolean = false
+    isSearchingSpotify: Boolean = false,
+    canLoadMoreFromSpotify: Boolean = false,
+    isLoadingMoreFromSpotify: Boolean = false,
+    onLoadMoreFromSpotify: () -> Unit = {}
 ) {
     val localDensity = LocalDensity.current
     val playerStableState by playerViewModel.stablePlayerState.collectAsStateWithLifecycle()
@@ -1538,6 +1546,25 @@ fun SearchResultsList(
                                 onOpenClick = playPlaylist,
                                 onPlayClick = playPlaylist
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (canLoadMoreFromSpotify && !isSearchingSpotify) {
+            item(key = "spotify_search_more") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isLoadingMoreFromSpotify) {
+                        CircularWavyProgressIndicator(modifier = Modifier.size(28.dp))
+                    } else {
+                        androidx.compose.material3.FilledTonalButton(onClick = onLoadMoreFromSpotify) {
+                            Text(stringResource(R.string.spotify_search_more))
                         }
                     }
                 }

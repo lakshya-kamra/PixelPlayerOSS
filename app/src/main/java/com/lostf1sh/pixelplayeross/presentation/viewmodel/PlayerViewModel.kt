@@ -47,7 +47,6 @@ import com.lostf1sh.pixelplayeross.data.model.Lyrics
 import com.lostf1sh.pixelplayeross.data.model.LyricsSourcePreference
 import com.lostf1sh.pixelplayeross.data.model.SearchFilterType
 import com.lostf1sh.pixelplayeross.data.model.Song
-import com.lostf1sh.pixelplayeross.data.spotify.SpotifyAlbumIds
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlaybackEvent
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyPlayerBridge
 import com.lostf1sh.pixelplayeross.data.spotify.isSpotifyTrack
@@ -613,9 +612,13 @@ class PlayerViewModel @Inject constructor(
     private val _albumNavigationRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     val albumNavigationRequests = _albumNavigationRequests.asSharedFlow()
 
-    /** The same request for an album in Spotify's catalogue, by its Spotify id. */
+    /** The same request for the album of a Spotify song, by the song's track URI. */
     private val _spotifyAlbumNavigationRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val spotifyAlbumNavigationRequests = _spotifyAlbumNavigationRequests.asSharedFlow()
+
+    /** A request for the artist of a Spotify song, by the song's track URI. */
+    private val _spotifyArtistNavigationRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val spotifyArtistNavigationRequests = _spotifyArtistNavigationRequests.asSharedFlow()
     private val _artistNavigationRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     val artistNavigationRequests = _artistNavigationRequests.asSharedFlow()
     private val _searchNavDoubleTapEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -2282,9 +2285,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun triggerAlbumNavigationFromPlayer(albumId: Long, songId: String? = null) {
-        // A Spotify song has no library album; its album is one of Spotify's.
-        val spotifyAlbumId = songId?.takeIf(::isSpotifyTrackUri)?.let(SpotifyAlbumIds::of)
-        if (albumId == -1L && spotifyAlbumId == null) {
+        // A Spotify song has no library album; its album is one of Spotify's, found from the song.
+        val spotifyTrackUri = songId?.takeIf(::isSpotifyTrackUri)
+        if (albumId == -1L && spotifyTrackUri == null) {
             Timber.tag("AlbumDebug").d("triggerAlbumNavigationFromPlayer ignored invalid albumId=$albumId")
             return
         }
@@ -2297,8 +2300,8 @@ class PlayerViewModel @Inject constructor(
 
         albumNavigationJob?.cancel()
         albumNavigationJob = viewModelScope.launch {
-            val indexedAlbumId = if (spotifyAlbumId != null) -1L else resolveIndexedAlbumId(albumId, songId)
-            if (spotifyAlbumId == null && indexedAlbumId == -1L) return@launch
+            val indexedAlbumId = if (spotifyTrackUri != null) -1L else resolveIndexedAlbumId(albumId, songId)
+            if (spotifyTrackUri == null && indexedAlbumId == -1L) return@launch
             val currentSong = playbackStateHolder.stablePlayerState.value.currentSong
             Timber.tag("AlbumDebug").d(
                 "triggerAlbumNavigationFromPlayer: albumId=$indexedAlbumId, songId=${currentSong?.id}, title=${currentSong?.title}"
@@ -2310,8 +2313,8 @@ class PlayerViewModel @Inject constructor(
                 awaitPlayerCollapse()
             }
 
-            if (spotifyAlbumId != null) {
-                _spotifyAlbumNavigationRequests.emit(spotifyAlbumId)
+            if (spotifyTrackUri != null) {
+                _spotifyAlbumNavigationRequests.emit(spotifyTrackUri)
             } else {
                 _albumNavigationRequests.emit(indexedAlbumId)
             }
@@ -2335,14 +2338,17 @@ class PlayerViewModel @Inject constructor(
             var resolvedId = artistId
             val currentSong = playbackStateHolder.stablePlayerState.value.currentSong
             
-            if (resolvedId == -1L && currentSong != null) {
+            // A Spotify song names its artist but has no id for them; their page is found
+            // from the song.
+            val spotifyTrackUri = currentSong?.id?.takeIf { artistId == -1L && isSpotifyTrackUri(it) }
+            if (spotifyTrackUri == null && resolvedId == -1L && currentSong != null) {
                 val idFromName = musicRepository.getArtistIdByName(currentSong.artist)
                 if (idFromName != null) {
                     resolvedId = idFromName
                 }
             }
 
-            if (resolvedId == 0L || resolvedId == -1L) {
+            if (spotifyTrackUri == null && (resolvedId == 0L || resolvedId == -1L)) {
                 Timber.tag("ArtistDebug").d("triggerArtistNavigationFromPlayer: could not resolve artistId for name=${currentSong?.artist}")
                 return@launch
             }
@@ -2357,7 +2363,11 @@ class PlayerViewModel @Inject constructor(
                 awaitPlayerCollapse()
             }
 
-            _artistNavigationRequests.emit(resolvedId)
+            if (spotifyTrackUri != null) {
+                _spotifyArtistNavigationRequests.emit(spotifyTrackUri)
+            } else {
+                _artistNavigationRequests.emit(resolvedId)
+            }
         }
     }
 
@@ -4380,6 +4390,13 @@ class PlayerViewModel @Inject constructor(
 
     /** Whether Spotify is still being asked about the current search. */
     val isSearchingSpotify: StateFlow<Boolean> get() = searchStateHolder.isSearchingSpotify
+
+    /** Whether Spotify has more results for the current search than are shown. */
+    val canLoadMoreFromSpotify: StateFlow<Boolean> get() = searchStateHolder.canLoadMoreFromSpotify
+
+    val isLoadingMoreFromSpotify: StateFlow<Boolean> get() = searchStateHolder.isLoadingMoreFromSpotify
+
+    fun loadMoreSpotifyResults() = searchStateHolder.loadMoreSpotifyResults()
 
     /**
      * Plays a Spotify album, artist or playlist by its URI, in Spotify's own order. The queue

@@ -47,6 +47,7 @@
     <string name="spotify_play_nothing_playable">Nothing here can be played through Spotify.</string>
     <string name="spotify_play_failed">Spotify could not play that: %1$s</string>
     <string name="spotify_album_load_failed">Could not load this album from Spotify. Check your connection and try again.</string>
+    <string name="spotify_search_more">More from Spotify</string>
     <string name="spotify_select_unavailable">Spotify songs cannot be selected in bulk. Use a song\'s own menu instead.</string>
     <string name="spotify_queue_mixed">Spotify songs and your own music play separately, so they cannot share a queue.</string>
     <string name="spotify_like_failed">Spotify did not save that. Check your connection and try again.</string>

@@ -8,6 +8,7 @@ import com.lostf1sh.pixelplayeross.data.model.Album
 import com.lostf1sh.pixelplayeross.data.model.Song
 import com.lostf1sh.pixelplayeross.data.repository.MusicRepository
 import com.lostf1sh.pixelplayeross.data.offline.CloudOfflineRepository
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyAlbumIds
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
 import com.lostf1sh.pixelplayeross.data.spotify.toAlbum
 import com.lostf1sh.pixelplayeross.data.spotify.toSong
@@ -52,13 +53,18 @@ class AlbumDetailViewModel @Inject constructor(
 
     private var loadedAlbumId: Long? = null
     private var loadedSpotifyAlbumId: String? = null
+    private var loadedSpotifyTrackId: String? = null
 
     init {
         val albumIdString: String? = savedStateHandle.get("albumId")
         val spotifyAlbumId = Screen.AlbumDetail.spotifyAlbumId(albumIdString)
+        val spotifyTrackId = Screen.AlbumDetail.spotifyTrackId(albumIdString)
         if (spotifyAlbumId != null) {
             loadedSpotifyAlbumId = spotifyAlbumId
             loadSpotifyAlbum(spotifyAlbumId)
+        } else if (spotifyTrackId != null) {
+            loadedSpotifyTrackId = spotifyTrackId
+            loadSpotifyAlbumOfTrack(spotifyTrackId)
         } else if (albumIdString != null) {
             val albumId = albumIdString.toLongOrNull()
             if (albumId != null) {
@@ -123,7 +129,12 @@ class AlbumDetailViewModel @Inject constructor(
     /** Re-attempts loading the album after a failure (wired to the error-state retry button). */
     fun retry() {
         val spotifyAlbumId = loadedSpotifyAlbumId
-        if (spotifyAlbumId != null) loadSpotifyAlbum(spotifyAlbumId) else loadedAlbumId?.let { loadAlbumData(it) }
+        val spotifyTrackId = loadedSpotifyTrackId
+        when {
+            spotifyAlbumId != null -> loadSpotifyAlbum(spotifyAlbumId)
+            spotifyTrackId != null -> loadSpotifyAlbumOfTrack(spotifyTrackId)
+            else -> loadedAlbumId?.let { loadAlbumData(it) }
+        }
     }
 
     /**
@@ -146,6 +157,28 @@ class AlbumDetailViewModel @Inject constructor(
                 songs = tracks.filter { it.isPlayable }.map { it.toSong() },
                 isLoading = false
             )
+        }
+    }
+
+    /**
+     * Shows the album a Spotify track is on, for a song whose album the app has not seen
+     * since it started: one restored with the queue or listed in the play history.
+     */
+    private fun loadSpotifyAlbumOfTrack(spotifyTrackId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            val track = spotifyCatalog.track(spotifyTrackId).getOrElse { error ->
+                showSpotifyAlbumFailure(error)
+                return@launch
+            }
+            val albumId = track.albumId
+            if (albumId == null) {
+                showSpotifyAlbumFailure(IllegalStateException("Spotify named no album for track $spotifyTrackId"))
+                return@launch
+            }
+            SpotifyAlbumIds.remember(track.uri, albumId)
+            loadedSpotifyAlbumId = albumId
+            loadSpotifyAlbum(albumId)
         }
     }
 

@@ -5,6 +5,7 @@ import com.lostf1sh.pixelplayeross.data.model.SearchHistoryItem
 import com.lostf1sh.pixelplayeross.data.model.SearchResultItem
 import com.lostf1sh.pixelplayeross.data.repository.MusicRepository
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
+import com.lostf1sh.pixelplayeross.data.spotify.SpotifyEndpoints
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyRepository
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifySearchType
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifySearchResults
@@ -53,6 +54,9 @@ class SearchStateHolder @Inject constructor(
 
         /** Shorter queries match too much on Spotify to be worth a request. */
         const val SPOTIFY_MIN_QUERY_LENGTH = 2
+
+        /** How many pages of one search are worth asking for: 100 results of each type. */
+        const val SPOTIFY_MAX_PAGES = 10
     }
 
     private data class SearchRequest(
@@ -75,6 +79,14 @@ class SearchStateHolder @Inject constructor(
 
     private val _isSearchingSpotify = MutableStateFlow(false)
     val isSearchingSpotify = _isSearchingSpotify.asStateFlow()
+
+    private val _canLoadMoreFromSpotify = MutableStateFlow(false)
+
+    /** Whether Spotify has more results for the search on screen than are shown. */
+    val canLoadMoreFromSpotify = _canLoadMoreFromSpotify.asStateFlow()
+
+    private val _isLoadingMoreFromSpotify = MutableStateFlow(false)
+    val isLoadingMoreFromSpotify = _isLoadingMoreFromSpotify.asStateFlow()
 
     // Replays the latest request so a collector restarted for another PlayerViewModel resumes
     // the current search; the request id check below drops a replayed query that is stale.
@@ -99,9 +111,14 @@ class SearchStateHolder @Inject constructor(
     private var spotifyResults: ImmutableList<SearchResultItem> = persistentListOf()
     private var spotifyResultsRequestId: Long = -1L
 
+    // Everything Spotify has returned for the request on screen, page after page.
+    private var spotifyPages = SpotifySearchResults()
+    private var spotifyPagesLoaded = 0
+
     private var scope: CoroutineScope? = null
     private var searchJob: Job? = null
     private var spotifySearchJob: Job? = null
+    private var spotifyLoadMoreJob: Job? = null
     private val owners = OwnerStack<CoroutineScope> { it }
 
     /**
@@ -153,8 +170,7 @@ class SearchStateHolder @Inject constructor(
                                 // A Spotify reply for another request must not stay under these
                                 // local rows; a reply already made for this request is kept.
                                 if (spotifyResultsRequestId != request.requestId) {
-                                    spotifyResults = persistentListOf()
-                                    spotifyResultsRequestId = -1L
+                                    clearSpotifyResults()
                                 }
                             }
                             publishResults()
@@ -165,8 +181,7 @@ class SearchStateHolder @Inject constructor(
                             Timber.e(e, "Error performing search for query: $normalizedQuery")
                             localResults = persistentListOf()
                             localResultsRequestId = request.requestId
-                            spotifyResults = persistentListOf()
-                            spotifyResultsRequestId = -1L
+                            clearSpotifyResults()
                             publishResults()
                         }
                     }
@@ -194,8 +209,7 @@ class SearchStateHolder @Inject constructor(
                         !spotifyRepository.isLoggedIn
                     ) {
                         if (spotifyResultsRequestId != request.requestId) {
-                            spotifyResults = persistentListOf()
-                            spotifyResultsRequestId = -1L
+                            clearSpotifyResults()
                             publishResults()
                         }
                         _isSearchingSpotify.value = false
@@ -212,6 +226,10 @@ class SearchStateHolder @Inject constructor(
                         if (request.requestId != latestSearchRequestId.get()) {
                             return@collectLatest
                         }
+                        spotifyLoadMoreJob?.cancel()
+                        spotifyPages = results
+                        spotifyPagesLoaded = 1
+                        _canLoadMoreFromSpotify.value = results.hasMore
                         spotifyResults = results.toSearchResultItems(request.filter)
                         spotifyResultsRequestId = request.requestId
                         publishResults()
@@ -231,13 +249,64 @@ class SearchStateHolder @Inject constructor(
     private fun clearResults() {
         localResults = persistentListOf()
         localResultsRequestId = -1L
-        spotifyResults = persistentListOf()
-        spotifyResultsRequestId = -1L
+        clearSpotifyResults()
         _isSearchingSpotify.value = false
         if (_searchResults.value.isNotEmpty()) {
             _searchResults.value = persistentListOf()
         }
     }
+
+    private fun clearSpotifyResults() {
+        stopLoadingMoreFromSpotify()
+        spotifyResults = persistentListOf()
+        spotifyResultsRequestId = -1L
+        spotifyPages = SpotifySearchResults()
+        spotifyPagesLoaded = 0
+    }
+
+    private fun stopLoadingMoreFromSpotify() {
+        spotifyLoadMoreJob?.cancel()
+        _canLoadMoreFromSpotify.value = false
+        _isLoadingMoreFromSpotify.value = false
+    }
+
+    /**
+     * Asks Spotify for the next page of the search on screen and adds it under what is
+     * shown. A page that fails leaves the offer standing, to be asked for again.
+     */
+    fun loadMoreSpotifyResults() {
+        val owner = scope ?: return
+        if (!_canLoadMoreFromSpotify.value || spotifyLoadMoreJob?.isActive == true) return
+        val request = spotifySearchRequests.replayCache.lastOrNull() ?: return
+        if (!isShownSpotifyRequest(request)) return
+
+        val offset = spotifyPagesLoaded * SpotifyEndpoints.SEARCH_PAGE_SIZE
+        _isLoadingMoreFromSpotify.value = true
+        spotifyLoadMoreJob = owner.launch {
+            try {
+                val types = request.filter.spotifySearchTypes()
+                val page = spotifyCatalog.search(request.query, types, offset).getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    Timber.w(error, "Spotify search page failed for query: ${request.query}")
+                    return@launch
+                }
+                if (!isShownSpotifyRequest(request)) return@launch
+                spotifyPages = spotifyPages + page
+                spotifyPagesLoaded++
+                _canLoadMoreFromSpotify.value = page.hasMore && spotifyPagesLoaded < SPOTIFY_MAX_PAGES
+                spotifyResults = spotifyPages.toSearchResultItems(request.filter)
+                publishResults()
+            } finally {
+                if (isShownSpotifyRequest(request)) {
+                    _isLoadingMoreFromSpotify.value = false
+                }
+            }
+        }
+    }
+
+    /** Whether [request] is both the latest search and the one whose Spotify results are shown. */
+    private fun isShownSpotifyRequest(request: SearchRequest): Boolean =
+        request.requestId == latestSearchRequestId.get() && spotifyResultsRequestId == request.requestId
 
     private fun publishResults() {
         val includeSpotify = spotifyResults.isNotEmpty() &&
@@ -337,6 +406,8 @@ class SearchStateHolder @Inject constructor(
 
     private fun requestSearch(normalizedQuery: String, immediate: Boolean) {
         val requestId = latestSearchRequestId.incrementAndGet()
+        // More of the previous search is no longer wanted; the new one makes its own offer.
+        stopLoadingMoreFromSpotify()
         val filter = _selectedSearchFilter.value
 
         if (normalizedQuery.isBlank()) {
@@ -399,6 +470,7 @@ class SearchStateHolder @Inject constructor(
             } else {
                 searchJob?.cancel()
                 spotifySearchJob?.cancel()
+                spotifyLoadMoreJob?.cancel()
             }
         }
     }

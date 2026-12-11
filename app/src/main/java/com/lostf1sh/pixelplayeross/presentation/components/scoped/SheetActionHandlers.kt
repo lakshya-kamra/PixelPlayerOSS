@@ -108,9 +108,9 @@ internal fun rememberSheetActionHandlers(
             playerViewModelState.value.collapsePlayerSheet()
             queueSheetControllerState.value.animate(false)
             sheetModalOverlayControllerState.value.updateSelectedSongForInfo(null)
-            if (song.artistId != -1L) {
+            if (song.isSpotifyTrack() || song.artistId != -1L) {
                 navController.navigateSafelyReplacing(
-                    route = Screen.ArtistDetail.createRoute(song.artistId),
+                    route = Screen.ArtistDetail.routeFor(song),
                     patternToPop = Screen.ArtistDetail.route
                 )
             }

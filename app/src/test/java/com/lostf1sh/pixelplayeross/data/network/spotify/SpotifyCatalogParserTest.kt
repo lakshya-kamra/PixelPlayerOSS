@@ -107,6 +107,29 @@ class SpotifyCatalogParserTest {
     }
 
     @Test
+    fun `search results say whether Spotify has another page`() {
+        val more = SpotifyResponseParser.parseSearchResults(
+            JSONObject(
+                """{"tracks": {"next": "https://api.spotify.com/v1/search?offset=10", "items": [${trackJson()}]},
+                    "albums": {"next": null, "items": []}}"""
+            )
+        )
+        val last = SpotifyResponseParser.parseSearchResults(
+            JSONObject("""{"tracks": {"next": null, "items": [${trackJson()}]}}""")
+        )
+
+        assertThat(more.hasMore).isTrue()
+        assertThat(last.hasMore).isFalse()
+    }
+
+    @Test
+    fun `a track keeps the id of its first artist`() {
+        val track = SpotifyResponseParser.parseTrack(JSONObject(trackJson()))
+
+        assertThat(track?.artistId).isEqualTo("a1")
+    }
+
+    @Test
     fun `search results for a type that was not requested are empty`() {
         val results = SpotifyResponseParser.parseSearchResults(
             JSONObject("""{"tracks": {"items": [${trackJson()}]}}""")

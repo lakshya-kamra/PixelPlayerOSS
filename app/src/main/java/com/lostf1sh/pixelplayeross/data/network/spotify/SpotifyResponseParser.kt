@@ -67,8 +67,8 @@ object SpotifyResponseParser {
         val title = json.stringOrNull("name") ?: return null
 
         val album = json.optJSONObject("album")
-        val artistNames = json.optJSONArray("artists").objects()
-            .mapNotNull { it.stringOrNull("name") }
+        val artists = json.optJSONArray("artists").objects()
+        val artistNames = artists.mapNotNull { it.stringOrNull("name") }
 
         return SpotifyTrack(
             id = id,
@@ -85,7 +85,8 @@ object SpotifyResponseParser {
             addedAt = parseTimestamp(addedAt),
             isLocal = json.optBoolean("is_local", false),
             // Only present when the request named a market; absent means "not known to be blocked".
-            isPlayable = json.optBoolean("is_playable", true)
+            isPlayable = json.optBoolean("is_playable", true),
+            artistId = artists.firstNotNullOfOrNull { it.stringOrNull("id") }
         )
     }
 
@@ -156,7 +157,10 @@ object SpotifyResponseParser {
         tracks = json.optJSONObject("tracks")?.optJSONArray("items").objects().mapNotNull { parseTrack(it) },
         albums = json.optJSONObject("albums")?.optJSONArray("items").objects().mapNotNull(::parseAlbum),
         artists = json.optJSONObject("artists")?.optJSONArray("items").objects().mapNotNull(::parseArtist),
-        playlists = json.optJSONObject("playlists")?.optJSONArray("items").objects().mapNotNull(::parsePlaylist)
+        playlists = json.optJSONObject("playlists")?.optJSONArray("items").objects().mapNotNull(::parsePlaylist),
+        // Counting what came back would not do: Spotify pads a page with nulls, which are dropped.
+        hasMore = listOf("tracks", "albums", "artists", "playlists")
+            .any { json.optJSONObject(it)?.stringOrNull("next") != null }
     )
 
     /** An album as it appears in search, in an artist's discography or from `GET /albums/{id}`. */

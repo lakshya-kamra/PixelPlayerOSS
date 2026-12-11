@@ -633,7 +633,7 @@ fun GenreDetailScreen(
                         },
                         onNavigateToArtist = {
                             navController.navigateSafelyReplacing(
-                                route = com.lostf1sh.pixelplayeross.presentation.navigation.Screen.ArtistDetail.createRoute(song.artistId),
+                                route = com.lostf1sh.pixelplayeross.presentation.navigation.Screen.ArtistDetail.routeFor(song),
                                 patternToPop = com.lostf1sh.pixelplayeross.presentation.navigation.Screen.ArtistDetail.route
                             )
                             showSongOptionsSheet = null

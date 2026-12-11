@@ -310,7 +310,7 @@ fun RecentlyPlayedScreen(
                     showSongInfoBottomSheet = false
                 },
                 onNavigateToArtist = {
-                    navController.navigateSafely(Screen.ArtistDetail.createRoute(song.artistId))
+                    navController.navigateSafely(Screen.ArtistDetail.routeFor(song))
                     showSongInfoBottomSheet = false
                 },
                 onNavigateToArtistById = { artistId ->

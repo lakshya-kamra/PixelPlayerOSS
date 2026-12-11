@@ -131,6 +131,33 @@ class AlbumDetailViewModelSpotifyTest {
     }
 
     @Test
+    fun `a song whose album is not known yet is asked of Spotify, then its album is shown`() {
+        coEvery { catalog.track("t9") } returns Result.success(track("t9"))
+        coEvery { catalog.album("al1") } returns Result.success(album)
+        coEvery { catalog.albumTracks(album) } returns Result.success(listOf(track("t9")))
+        val argument = Screen.AlbumDetail.createSpotifyTrackRoute("t9").substringAfter("album_detail/")
+
+        val state = viewModelFor(argument).uiState.value
+
+        assertThat(state.error).isNull()
+        assertThat(state.isLoading).isFalse()
+        assertThat(state.album?.title).isEqualTo("The Album")
+        assertThat(state.songs.map { it.id }).containsExactly("spotify:track:t9")
+    }
+
+    @Test
+    fun `a song Spotify no longer has shows an error instead of an album`() {
+        coEvery { catalog.track("t9") } returns Result.failure(SpotifyApiException(404, "gone"))
+        val argument = Screen.AlbumDetail.createSpotifyTrackRoute("t9").substringAfter("album_detail/")
+
+        val state = viewModelFor(argument).uiState.value
+
+        assertThat(state.album).isNull()
+        assertThat(state.error).isEqualTo("Could not load this album")
+        coVerify(exactly = 0) { catalog.album(any()) }
+    }
+
+    @Test
     fun `a library album never asks Spotify`() {
         viewModelFor("42")
 

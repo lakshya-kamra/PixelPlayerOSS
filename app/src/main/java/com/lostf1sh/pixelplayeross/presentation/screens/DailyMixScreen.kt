@@ -176,7 +176,7 @@ fun DailyMixScreen(
                 showSongInfoSheet = false
             },
             onNavigateToArtist = {
-                navController.navigateSafely(Screen.ArtistDetail.createRoute(song.artistId))
+                navController.navigateSafely(Screen.ArtistDetail.routeFor(song))
                 showSongInfoSheet = false
             },
             onNavigateToArtistById = { artistId ->

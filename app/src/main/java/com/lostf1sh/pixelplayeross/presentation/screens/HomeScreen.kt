@@ -585,7 +585,7 @@ fun HomeScreen(
                                     },
                                     onNavigateToArtist = { song ->
                                         navController.navigateSafelyReplacing(
-                                            route = Screen.ArtistDetail.createRoute(song.artistId),
+                                            route = Screen.ArtistDetail.routeFor(song),
                                             patternToPop = Screen.ArtistDetail.route
                                         )
                                     },
@@ -661,7 +661,7 @@ fun HomeScreen(
                                 },
                                 onNavigateToArtist = { song ->
                                     navController.navigateSafelyReplacing(
-                                        route = Screen.ArtistDetail.createRoute(song.artistId),
+                                        route = Screen.ArtistDetail.routeFor(song),
                                         patternToPop = Screen.ArtistDetail.route
                                     )
                                 },

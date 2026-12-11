@@ -3,6 +3,7 @@ package com.lostf1sh.pixelplayeross.presentation.spotify.catalog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lostf1sh.pixelplayeross.data.spotify.SpotifyCatalog
+import com.lostf1sh.pixelplayeross.presentation.navigation.Screen
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyAlbum
 import com.lostf1sh.pixelplayeross.data.spotify.model.SpotifyArtist
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -58,11 +59,25 @@ class SpotifyArtistViewModel @Inject constructor(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.value = SpotifyArtistUiState.Loading
-            val artist = catalog.artist(artistId).getOrElse { error ->
+            // Reached from a song, the route names the song: a song has no id for its artist.
+            val trackId = Screen.SpotifyArtist.trackId(artistId)
+            val id = if (trackId == null) {
+                artistId
+            } else {
+                val track = catalog.track(trackId).getOrElse { error ->
+                    showFailure(error)
+                    return@launch
+                }
+                track.artistId ?: run {
+                    showFailure(IllegalStateException("Spotify named no artist for track $trackId"))
+                    return@launch
+                }
+            }
+            val artist = catalog.artist(id).getOrElse { error ->
                 showFailure(error)
                 return@launch
             }
-            val albums = catalog.artistAlbums(artistId).getOrElse { error ->
+            val albums = catalog.artistAlbums(id).getOrElse { error ->
                 showFailure(error)
                 return@launch
             }
